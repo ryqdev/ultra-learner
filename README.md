@@ -4,6 +4,12 @@ Ultra Learner is a calm, local-first PDF reader built with Bun and TypeScript. I
 
 This is the first product prototype.
 
+![Ultra Learner reading a PDF, with page thumbnails on the left and the page toolbar above the document](docs/screenshots/reader.png)
+
+| Library and Recents | Dark reading theme | AI Guide model setup |
+| --- | --- | --- |
+| ![Library view with the PDF drop zone and three saved sessions under Recents](docs/screenshots/library.png) | ![Reader in the dark theme with the page thumbnails open](docs/screenshots/reader-dark.png) | ![Reader with the AI Guide model configuration panel open on the right](docs/screenshots/ai-guide.png) |
+
 ## Try it
 
 Requires [Bun](https://bun.sh/) 1.3 or newer.
@@ -90,7 +96,7 @@ src/session-store.ts Local PDF session persistence.
 src/web/            Reader, history, and model-configuration UI.
 src/lib/            Deterministic file, session, reader, model-request, provider-profile, and theme helpers.
 test/               Behavior and HTTP boundary tests.
-docs/               Stable architecture and self-hosting guidance.
+docs/               Stable architecture and self-hosting guidance, plus README screenshots.
 .agents/            Project decisions and reusable agent workflows.
 ```
 
