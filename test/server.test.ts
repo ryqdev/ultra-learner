@@ -94,8 +94,11 @@ describe("web server", () => {
     expect(page).not.toContain("Study companion");
     expect(page).not.toContain("Ask this PDF");
     expect(page).not.toContain("Ask the page.");
-    expect(page).toContain('id="text-layer"');
-    expect(page).toContain('class="textLayer" id="text-layer" tabindex="0"');
+    expect(page).toContain('class="page-stack" id="page-stack"');
+    expect(page).toContain('class="reader-scroll" id="reader-scroll"');
+    expect(page).toContain('class="reader-toolbar" id="reader-toolbar"');
+    expect(page).not.toContain('class="keyboard-hint"');
+    expect(page).not.toContain("j/k scroll");
     expect(page).not.toContain('id="document-meta"');
     expect(page).toContain('id="app-sidebar"');
     expect(page).toContain('id="app-sidebar-toggle"');
@@ -108,7 +111,7 @@ describe("web server", () => {
     expect(page).toContain('id="session-delete-cancel" type="button"');
     expect(page).toContain('id="session-delete-confirm" type="button"');
     expect(page).toContain("~/.ultra-learner");
-    expect(page).toContain('id="annotation-layer"');
+    expect(page).not.toContain('id="annotation-layer"');
     expect(page).toContain('/assets/pdf_viewer.css');
     expect(page).toContain('class="loader" aria-hidden="true"');
     expect(page).toContain('class="sr-only" id="loading-detail"');

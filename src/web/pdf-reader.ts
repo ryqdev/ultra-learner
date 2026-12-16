@@ -16,17 +16,13 @@ import { pagesRailStartsOpen } from "../lib/layout.ts";
 import {
   MAX_ZOOM,
   MIN_ZOOM,
-  type PagePlacement,
-  type VimScrollKey,
+  type PageSpan,
   clampPage,
-  isVimScrollBoundary,
   nextZoom,
+  pageAtPosition,
   readingProgress,
   rescaledScrollOffset,
-  vimPageDelta,
-  vimPagePlacement,
-  vimScrollDelta,
-  vimScrollProgress,
+  trailingPageSpace,
   zoomLabel,
 } from "../lib/reader.ts";
 import { ReaderPdfDownloadManager } from "./pdf-download-manager.ts";
@@ -34,24 +30,29 @@ import { ReaderPdfLinkService } from "./pdf-link-service.ts";
 
 GlobalWorkerOptions.workerSrc = "/assets/pdf.worker.mjs";
 
-const PAGE_RENDER_LOADING_DELAY_MS = 160;
 // The width of a thumbnail in the rail, in CSS pixels.
 const THUMBNAIL_WIDTH = 132;
 // Draw thumbnails one rail-height beyond the visible ones so ordinary scrolling rarely shows a blank.
 const THUMBNAIL_PRELOAD_MARGIN = "100% 0px";
+// Reserve page slots in concurrent batches while laying out a long document.
+const PAGE_SIZE_BATCH = 16;
+// Pages this far outside the reading viewport are rendered ahead of the learner.
+const PAGE_RENDER_PREFETCH_VIEWPORTS = 1;
+// Pages farther than this from the reading viewport release their canvases and layers.
+const PAGE_RENDER_KEEP_VIEWPORTS = 2;
+// Space the fit calculation reserves around a page so it does not touch the reader edges.
+const PAGE_FIT_GUTTER = 56;
+const DEFAULT_PAGE_SIZE = { width: 612, height: 792 };
 
 export interface PdfReaderElements {
   readerView: HTMLElement;
-  readerStage: HTMLElement;
+  readerScroller: HTMLElement;
+  readerToolbar: HTMLElement;
   readerLoading: HTMLElement;
   loadingDetail: HTMLElement;
   readerError: HTMLElement;
   errorMessage: HTMLElement;
-  canvasFrame: HTMLElement;
-  pageSurface: HTMLElement;
-  canvas: HTMLCanvasElement;
-  textLayer: HTMLDivElement;
-  annotationLayer: HTMLDivElement;
+  pageStack: HTMLElement;
   thumbnailList: HTMLElement;
   documentTitle: HTMLElement;
   pageInput: HTMLInputElement;
@@ -68,7 +69,7 @@ export interface PdfReaderElements {
 
 export interface PdfReaderCallbacks {
   onFileAccepted: () => void;
-  /** Called each time a page is put on screen, including a redraw of the same page. */
+  /** Called when the current page changes, including when a document first opens. */
   onPageShown?: (page: number) => void;
   onToast: (message: string) => void;
 }
@@ -80,12 +81,46 @@ interface ReaderState {
   page: number;
   zoom: number;
   fitScale: number;
-  renderTask: RenderTask | null;
+  optionalContentConfigPromise: ReturnType<PDFDocumentProxy["getOptionalContentConfig"]> | null;
+  pageSizes: PageSize[];
+  layoutVersion: number;
+}
+
+interface PageSize {
+  width: number;
+  height: number;
+}
+
+type PageRenderState = "idle" | "rendering" | "rendered" | "failed";
+
+interface PageView {
+  number: number;
+  size: PageSize;
+  frame: HTMLDivElement;
+  placeholder: HTMLDivElement;
+  surface: HTMLDivElement | null;
   textLayer: TextLayerBuilder | null;
   annotationLayer: AnnotationLayer | null;
-  annotationCanvasMap: Map<string, HTMLCanvasElement> | null;
-  optionalContentConfigPromise: ReturnType<PDFDocumentProxy["getOptionalContentConfig"]> | null;
-  renderVersion: number;
+  pendingTextLayer: TextLayerBuilder | null;
+  pendingAnnotationLayer: AnnotationLayer | null;
+  renderTask: RenderTask | null;
+  renderToken: number;
+  state: PageRenderState;
+  width: number;
+  height: number;
+}
+
+interface RenderedPageSpan extends PageSpan {
+  left: number;
+  width: number;
+}
+
+interface ScrollAnchor {
+  page: number;
+  topOffset: number;
+  leftOffset: number;
+  width: number;
+  height: number;
 }
 
 interface PdfDestinationKind {
@@ -98,7 +133,8 @@ interface PdfDestinationLocation {
 }
 
 function isRenderingCancelled(error: unknown): boolean {
-  return error instanceof Error && error.name === "RenderingCancelledException";
+  return error instanceof Error
+    && (error.name === "RenderingCancelledException" || error.name === "AbortException");
 }
 
 export class PdfReaderController {
@@ -109,32 +145,28 @@ export class PdfReaderController {
     page: 1,
     zoom: 1,
     fitScale: 1,
-    renderTask: null,
-    textLayer: null,
-    annotationLayer: null,
-    annotationCanvasMap: null,
     optionalContentConfigPromise: null,
-    renderVersion: 0,
+    pageSizes: [],
+    layoutVersion: 0,
   };
 
   private resizeTimer: number | undefined;
-  private pageLoadingTimer: number | undefined;
+  private scrollFrame: number | null = null;
   private openFileVersion = 0;
-  private mainPageRendering = false;
-  // The page whose canvas is on screen, so a redraw can be told apart from a page turn.
-  private renderedPage: number | null = null;
-  // Where the next newly shown page starts. Held here rather than passed to one render,
-  // because a zoom step or layer toggle can replace that render before it finishes.
-  private arrivalPlacement: PagePlacement = "start";
-  private pendingTextLayer: TextLayerBuilder | null = null;
-  private pendingAnnotationLayer: AnnotationLayer | null = null;
+  private loadVersion = 0;
+  private loadingInitialPage = false;
+  private pageViews: PageView[] = [];
+  private pageSpans: RenderedPageSpan[] = [];
+  private pageRenderQueue: PageView[] = [];
+  private desiredPageRenders = new Set<PageView>();
+  private pageRenderWorker: Promise<void> | null = null;
+  private toolbarHeight = 0;
+  private pageGap = 0;
   private thumbnailRenderTask: RenderTask | null = null;
   private thumbnailObserver: IntersectionObserver | null = null;
   // Thumbnails near the visible part of the rail that still need drawing, oldest first.
   private readonly pendingThumbnails = new Set<HTMLButtonElement>();
   private thumbnailWorker: Promise<void> | null = null;
-  private vimScrollAnimationFrame: number | null = null;
-  private vimScrollTarget: number | null = null;
   private readonly linkService: ReaderPdfLinkService;
   private readonly downloadManager = new ReaderPdfDownloadManager();
 
@@ -166,16 +198,11 @@ export class PdfReaderController {
     this.state.page = 1;
     this.state.zoom = 1;
     this.state.fitScale = 1;
-    this.elements.thumbnailList.replaceChildren();
-    this.elements.canvas.width = 0;
-    this.elements.canvas.height = 0;
-    this.elements.canvas.style.width = "";
-    this.elements.canvas.style.height = "";
-    this.elements.textLayer.replaceChildren();
-    this.elements.annotationLayer.replaceChildren();
-    this.elements.pageSurface.style.width = "";
-    this.elements.pageSurface.style.height = "";
     this.elements.documentTitle.textContent = "Document";
+    this.elements.pageStack.replaceChildren();
+    this.elements.pageStack.hidden = true;
+    this.hideLoading();
+    this.elements.readerError.hidden = true;
     this.setControlsLoading();
     this.clearSelection();
   }
@@ -183,7 +210,7 @@ export class PdfReaderController {
   public showReader(): void {
     this.elements.readerLoading.hidden = false;
     this.elements.readerError.hidden = true;
-    this.elements.canvasFrame.hidden = true;
+    this.elements.pageStack.hidden = true;
     this.elements.readerView.classList.toggle("sidebar-hidden", !pagesRailStartsOpen(window.innerWidth));
   }
 
@@ -193,7 +220,8 @@ export class PdfReaderController {
     this.setControlsLoading();
     this.elements.documentTitle.textContent = documentTitle(filename);
     this.cancelCurrentWork();
-    const loadVersion = ++this.state.renderVersion;
+    this.refreshLayoutMetrics();
+    const loadVersion = ++this.loadVersion;
 
     try {
       const loadingTask = getDocument({
@@ -207,59 +235,110 @@ export class PdfReaderController {
       });
       this.state.loadingTask = loadingTask;
       loadingTask.onProgress = ({ loaded, total }: OnProgressParameters) => {
-        if (loadVersion !== this.state.renderVersion) return;
+        if (loadVersion !== this.loadVersion) return;
         if (total > 0) this.elements.loadingDetail.textContent = `Reading document… ${Math.round((loaded / total) * 100)}%`;
       };
 
       const pdf = await loadingTask.promise;
-      if (loadVersion !== this.state.renderVersion) {
+      if (loadVersion !== this.loadVersion) {
         await loadingTask.destroy();
         return false;
       }
 
       this.state.document = pdf;
       this.linkService.setDocument(pdf);
-      this.state.loadingTask = loadingTask;
       this.state.filename = filename;
-      this.state.page = clampPage(initialPage, pdf.numPages);
-      this.state.zoom = 1;
       this.state.optionalContentConfigPromise = pdf.getOptionalContentConfig({ intent: "display" });
-      this.elements.documentTitle.textContent = documentTitle(filename);
       this.elements.pageCount.textContent = String(pdf.numPages);
       this.elements.pageInput.max = String(pdf.numPages);
       document.title = `${documentTitle(filename)} — Ultra Learner`;
       this.clearSelection();
-      await this.renderCurrentPage(true);
+
+      this.setLoading("Laying out pages…");
+      const pageSizes = await this.measurePageSizes(pdf, loadVersion);
+      if (!pageSizes || loadVersion !== this.loadVersion || pdf !== this.state.document) return false;
+      if (pageSizes.length === 0) throw new Error("This PDF contains no pages.");
+
+      this.state.pageSizes = pageSizes;
+      this.state.page = clampPage(initialPage, pdf.numPages);
+      this.state.zoom = 1;
+      this.refreshLayoutMetrics();
+      const initialSize = pageSizes[this.state.page - 1] ?? pageSizes[0]!;
+      this.state.fitScale = this.calculateFitScale(initialSize);
+      this.buildPageViews(pageSizes);
+      this.updatePageGeometry();
+      this.refreshPageSpans();
+      // The reserved page frames can add a scrollbar after the first fit measurement.
+      const fittedScale = this.calculateFitScale(initialSize);
+      if (fittedScale !== this.state.fitScale) {
+        this.state.fitScale = fittedScale;
+        this.updatePageGeometry();
+        this.refreshPageSpans();
+      }
+
+      this.loadingInitialPage = true;
+      try {
+        this.scrollToPageTop(this.state.page);
+        this.setLoading(`Rendering page ${this.state.page}…`);
+        const initialView = this.pageView(this.state.page);
+        if (initialView) await this.renderPage(initialView, pdf, this.state.layoutVersion);
+      } finally {
+        if (loadVersion === this.loadVersion) this.loadingInitialPage = false;
+      }
+      if (loadVersion !== this.loadVersion || pdf !== this.state.document) return false;
+
+      this.hideLoading();
+      this.elements.readerError.hidden = true;
+      this.updateControls();
+      const pageBeforeSync = this.state.page;
+      this.syncViewport();
+      if (this.state.page === pageBeforeSync) this.callbacks.onPageShown?.(this.state.page);
       void this.renderThumbnails(pdf);
-      return this.state.document === pdf;
+      return true;
     } catch (error) {
-      if (loadVersion === this.state.renderVersion) this.showError(error);
+      if (loadVersion === this.loadVersion) {
+        this.cancelCurrentWork();
+        this.showError(error);
+      }
       return false;
     }
   }
 
-  public async goToPage(requestedPage: number, placement: PagePlacement = "start"): Promise<void> {
-    const nextPage = clampPage(requestedPage, this.pageCount);
-    if (!this.state.document || nextPage === this.state.page) {
+  public async goToPage(requestedPage: number): Promise<void> {
+    if (!this.state.document) {
       this.elements.pageInput.value = String(this.state.page);
       return;
     }
-    this.state.page = nextPage;
-    this.arrivalPlacement = placement;
-    this.clearSelection();
-    await this.renderCurrentPage();
+    const nextPage = clampPage(requestedPage, this.pageCount);
+    this.scrollToPageTop(nextPage);
+    this.setCurrentPage(nextPage);
+    this.elements.pageInput.value = String(this.state.page);
+    this.syncViewport();
   }
 
   public async goToDestination(page: number, explicitDestination: readonly unknown[]): Promise<void> {
+    const pdf = this.state.document;
+    if (!pdf) return;
     const nextPage = clampPage(page, this.pageCount);
     const location = this.destinationLocation(explicitDestination);
-    if (nextPage === this.state.page) {
-      this.scrollToDestination(location);
+    if (!location) {
+      await this.goToPage(nextPage);
       return;
     }
-    await this.goToPage(nextPage);
-    if (this.state.page !== nextPage) return;
-    this.scrollToDestination(location);
+
+    const pdfPage = await pdf.getPage(nextPage);
+    if (pdf !== this.state.document) return;
+    const span = this.pageSpans.find((candidate) => candidate.page === nextPage);
+    if (!span) return;
+    const scale = this.state.fitScale * this.state.zoom;
+    const viewport = pdfPage.getViewport({ scale });
+    const y = location.y ?? pdfPage.view[3]!;
+    const [left, top] = viewport.convertToViewportPoint(location.x ?? 0, y);
+    this.elements.readerScroller.scrollTo({
+      top: Math.max(0, span.top + top - this.toolbarHeight),
+      left: Math.max(0, span.left + left),
+    });
+    this.syncViewport();
   }
 
   public async setOptionalContentState(action: unknown): Promise<void> {
@@ -270,37 +349,27 @@ export class PdfReaderController {
     if (pdf !== this.state.document) return;
     configuration.setOCGState(action as Parameters<typeof configuration.setOCGState>[0]);
     this.state.optionalContentConfigPromise = Promise.resolve(configuration);
-    await this.renderCurrentPage();
+    this.redrawPages();
   }
 
   public async changeZoom(direction: -1 | 1): Promise<void> {
     const zoom = nextZoom(this.state.zoom, direction);
-    if (zoom === this.state.zoom) return;
-    this.state.zoom = zoom;
-    await this.renderCurrentPage();
+    if (zoom === this.state.zoom || !this.state.document) return;
+    this.relayoutPages(() => {
+      this.state.zoom = zoom;
+    });
   }
 
   public async fitPage(): Promise<void> {
-    this.state.zoom = 1;
-    await this.renderCurrentPage(true);
-  }
-
-  /** Move the reading viewport by one Vim-style line or page. */
-  public vimNavigate(key: "j" | "k" | "d" | "u"): void {
-    if (key === "j" || key === "k") {
-      if (isVimScrollBoundary(
-        key,
-        this.elements.readerStage.scrollTop,
-        this.elements.readerStage.clientHeight,
-        this.elements.readerStage.scrollHeight,
-      )) {
-        void this.goToPage(this.state.page + (key === "j" ? 1 : -1), vimPagePlacement(key));
-        return;
-      }
-      this.animateVimScroll(key);
-      return;
-    }
-    void this.goToPage(this.state.page + vimPageDelta(key));
+    if (!this.state.document) return;
+    const size = this.state.pageSizes[this.state.page - 1];
+    if (!size) return;
+    const fitScale = this.calculateFitScale(size);
+    if (this.state.zoom === 1 && fitScale === this.state.fitScale) return;
+    this.relayoutPages(() => {
+      this.state.zoom = 1;
+      this.state.fitScale = fitScale;
+    });
   }
 
   public toggleSidebar(): void {
@@ -312,7 +381,23 @@ export class PdfReaderController {
   }
 
   public refreshLayout(): void {
-    if (this.state.document && this.state.zoom === 1) void this.renderCurrentPage(true);
+    if (!this.state.document) return;
+    this.refreshLayoutMetrics();
+    if (this.state.zoom === 1) {
+      const size = this.state.pageSizes[this.state.page - 1];
+      if (size) {
+        const fitScale = this.calculateFitScale(size);
+        if (fitScale !== this.state.fitScale) {
+          this.relayoutPages(() => {
+            this.state.fitScale = fitScale;
+          });
+          return;
+        }
+      }
+    }
+    this.updatePageTailSpacing();
+    this.refreshPageSpans();
+    this.syncViewport();
   }
 
   /** Open a local file and report whether it became the document on screen. */
@@ -334,7 +419,10 @@ export class PdfReaderController {
     try {
       data = new Uint8Array(await file.arrayBuffer());
     } catch (error) {
-      if (openVersion === this.openFileVersion) this.showError(error);
+      if (openVersion === this.openFileVersion) {
+        this.cancelCurrentWork();
+        this.showError(error);
+      }
       return false;
     }
     if (openVersion !== this.openFileVersion) return false;
@@ -369,6 +457,13 @@ export class PdfReaderController {
       const target = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-page]") : null;
       if (target) void this.goToPage(Number(target.dataset.page));
     });
+    elements.readerScroller.addEventListener("scroll", () => {
+      if (this.scrollFrame !== null) return;
+      this.scrollFrame = window.requestAnimationFrame(() => {
+        this.scrollFrame = null;
+        this.syncViewport();
+      });
+    }, { passive: true });
     window.addEventListener("resize", () => {
       window.clearTimeout(this.resizeTimer);
       this.resizeTimer = window.setTimeout(() => {
@@ -382,101 +477,452 @@ export class PdfReaderController {
     window.getSelection()?.removeAllRanges();
   }
 
-  private animateVimScroll(key: VimScrollKey): void {
-    const stage = this.elements.readerStage;
-    const start = stage.scrollTop;
-    const maximum = Math.max(stage.scrollHeight - stage.clientHeight, 0);
-    const target = Math.min(Math.max((this.vimScrollTarget ?? start) + vimScrollDelta(key), 0), maximum);
-    if (this.vimScrollAnimationFrame !== null) window.cancelAnimationFrame(this.vimScrollAnimationFrame);
-    if (target === start) {
-      this.vimScrollAnimationFrame = null;
-      this.vimScrollTarget = null;
+  private async measurePageSizes(pdf: PDFDocumentProxy, loadVersion: number): Promise<PageSize[] | null> {
+    const sizes = new Array<PageSize>(pdf.numPages);
+    let fallback = DEFAULT_PAGE_SIZE;
+    for (let start = 0; start < pdf.numPages; start += PAGE_SIZE_BATCH) {
+      if (loadVersion !== this.loadVersion) return null;
+      const end = Math.min(start + PAGE_SIZE_BATCH, pdf.numPages);
+      const batch = await Promise.all(
+        Array.from({ length: end - start }, async (_, offset): Promise<PageSize | null> => {
+          try {
+            const page = await pdf.getPage(start + offset + 1);
+            const viewport = page.getViewport({ scale: 1 });
+            return { width: viewport.width, height: viewport.height };
+          } catch {
+            return null;
+          }
+        }),
+      );
+      if (loadVersion !== this.loadVersion) return null;
+      for (let offset = 0; offset < batch.length; offset += 1) {
+        const measured = batch[offset];
+        if (measured) fallback = measured;
+        sizes[start + offset] = measured ?? fallback;
+      }
+    }
+    return sizes;
+  }
+
+  private createPageView(number: number, size: PageSize): PageView {
+    const frame = document.createElement("div");
+    frame.className = "canvas-frame";
+    frame.dataset.page = String(number);
+    const placeholder = document.createElement("div");
+    placeholder.className = "page-placeholder";
+    placeholder.textContent = `Page ${number}`;
+    frame.append(placeholder);
+    return {
+      number,
+      size,
+      frame,
+      placeholder,
+      surface: null,
+      textLayer: null,
+      annotationLayer: null,
+      pendingTextLayer: null,
+      pendingAnnotationLayer: null,
+      renderTask: null,
+      renderToken: 0,
+      state: "idle",
+      width: 0,
+      height: 0,
+    };
+  }
+
+  private buildPageViews(sizes: readonly PageSize[]): void {
+    const fragment = document.createDocumentFragment();
+    this.pageViews = sizes.map((size, index) => {
+      const view = this.createPageView(index + 1, size);
+      fragment.append(view.frame);
+      return view;
+    });
+    this.elements.pageStack.replaceChildren(fragment);
+    this.elements.pageStack.hidden = false;
+  }
+
+  private pageView(page: number): PageView | null {
+    return this.pageViews[page - 1] ?? null;
+  }
+
+  private refreshLayoutMetrics(): void {
+    this.toolbarHeight = this.elements.readerToolbar.offsetHeight;
+    const rowGap = Number.parseFloat(window.getComputedStyle(this.elements.pageStack).rowGap);
+    this.pageGap = Number.isFinite(rowGap) ? rowGap : 0;
+  }
+
+  private visibleViewportHeight(): number {
+    return Math.max(this.elements.readerScroller.clientHeight - this.toolbarHeight, 0);
+  }
+
+  private calculateFitScale(size: PageSize): number {
+    const availableWidth = Math.max(this.elements.readerScroller.clientWidth - PAGE_FIT_GUTTER, 220);
+    const availableHeight = Math.max(this.visibleViewportHeight() - PAGE_FIT_GUTTER, 240);
+    return Math.min(availableWidth / size.width, availableHeight / size.height, 1.45);
+  }
+
+  private updatePageGeometry(): void {
+    const scale = this.state.fitScale * this.state.zoom;
+    for (const view of this.pageViews) {
+      view.width = Math.max(1, Math.floor(view.size.width * scale));
+      view.height = Math.max(1, Math.floor(view.size.height * scale));
+      view.frame.style.width = `${view.width}px`;
+      view.frame.style.height = `${view.height}px`;
+    }
+    this.updatePageTailSpacing();
+  }
+
+  private updatePageTailSpacing(): void {
+    const last = this.pageViews[this.pageViews.length - 1];
+    this.elements.pageStack.style.paddingBottom = last
+      ? `${trailingPageSpace(this.visibleViewportHeight(), last.height, this.pageGap)}px`
+      : "";
+  }
+
+  private refreshPageSpans(): void {
+    const scroller = this.elements.readerScroller;
+    if (this.pageViews.length === 0) {
+      this.pageSpans = [];
       return;
     }
+    const scrollerRect = scroller.getBoundingClientRect();
+    this.pageSpans = this.pageViews.map((view) => {
+      const rect = view.frame.getBoundingClientRect();
+      return {
+        page: view.number,
+        top: rect.top - scrollerRect.top + scroller.scrollTop,
+        height: view.height,
+        left: rect.left - scrollerRect.left + scroller.scrollLeft,
+        width: view.width,
+      };
+    });
+  }
 
-    this.vimScrollTarget = target;
-    const startedAt = window.performance.now();
-    const animate = (now: number): void => {
-      const progress = vimScrollProgress(now - startedAt);
-      stage.scrollTop = start + (target - start) * progress;
-      if (progress < 1) {
-        this.vimScrollAnimationFrame = window.requestAnimationFrame(animate);
-        return;
-      }
-      stage.scrollTop = target;
-      this.vimScrollAnimationFrame = null;
-      this.vimScrollTarget = null;
+  private captureScrollAnchor(): ScrollAnchor | null {
+    if (this.pageSpans.length === 0) return null;
+    const scroller = this.elements.readerScroller;
+    const readingLine = scroller.scrollTop + this.toolbarHeight;
+    const span = pageAtPosition(readingLine, this.pageSpans) ?? this.pageSpans[0]!;
+    return {
+      page: span.page,
+      topOffset: Math.min(readingLine - span.top, span.height),
+      leftOffset: Math.min(scroller.scrollLeft - span.left, span.width),
+      width: span.width,
+      height: span.height,
     };
-    this.vimScrollAnimationFrame = window.requestAnimationFrame(animate);
   }
 
-  private cancelVimScroll(): void {
-    if (this.vimScrollAnimationFrame !== null) window.cancelAnimationFrame(this.vimScrollAnimationFrame);
-    this.vimScrollAnimationFrame = null;
-    this.vimScrollTarget = null;
+  private restoreScrollAnchor(anchor: ScrollAnchor): void {
+    const span = this.pageSpans.find((candidate) => candidate.page === anchor.page);
+    if (!span) return;
+    const topOffset = anchor.topOffset >= 0
+      ? rescaledScrollOffset(anchor.topOffset, anchor.height, span.height)
+      : anchor.topOffset;
+    const leftOffset = anchor.leftOffset >= 0
+      ? rescaledScrollOffset(anchor.leftOffset, anchor.width, span.width)
+      : anchor.leftOffset;
+    this.elements.readerScroller.scrollTo({
+      top: Math.max(0, span.top + topOffset - this.toolbarHeight),
+      left: Math.max(0, span.left + leftOffset),
+    });
   }
 
-  private cancelCurrentWork(): void {
-    this.cancelVimScroll();
-    window.clearTimeout(this.pageLoadingTimer);
-    this.pageLoadingTimer = undefined;
-    this.state.renderTask?.cancel();
-    this.pendingTextLayer?.cancel();
-    this.pendingAnnotationLayer?.destroy();
+  private relayoutPages(apply: () => void): void {
+    const anchor = this.captureScrollAnchor();
+    this.invalidatePageLayout();
+    apply();
+    this.updatePageGeometry();
+    this.refreshPageSpans();
+    if (anchor) this.restoreScrollAnchor(anchor);
+    if (!this.loadingInitialPage) this.updateControls();
+    this.syncViewport();
+  }
+
+  private redrawPages(): void {
+    const anchor = this.captureScrollAnchor();
+    this.invalidatePageLayout();
+    if (anchor) this.restoreScrollAnchor(anchor);
+    this.syncViewport();
+  }
+
+  private invalidatePageLayout(): void {
+    this.state.layoutVersion += 1;
+    this.pageRenderQueue = [];
+    this.desiredPageRenders.clear();
+    for (const view of this.pageViews) this.unrenderPage(view);
+  }
+
+  private cancelPageRender(view: PageView): void {
+    if (view.state !== "rendering") return;
+    view.renderToken += 1;
+    view.renderTask?.cancel();
+    view.pendingTextLayer?.cancel();
+    view.pendingAnnotationLayer?.destroy();
+    view.renderTask = null;
+    view.pendingTextLayer = null;
+    view.pendingAnnotationLayer = null;
+    view.state = "idle";
+    view.frame.classList.remove("is-rendering");
+  }
+
+  private unrenderPage(view: PageView): void {
+    this.cancelPageRender(view);
+    view.renderToken += 1;
+    view.renderTask?.cancel();
+    view.pendingTextLayer?.cancel();
+    view.pendingAnnotationLayer?.destroy();
+    view.textLayer?.cancel();
+    view.annotationLayer?.destroy();
+    view.surface?.remove();
+    view.surface = null;
+    view.textLayer = null;
+    view.annotationLayer = null;
+    view.pendingTextLayer = null;
+    view.pendingAnnotationLayer = null;
+    view.renderTask = null;
+    view.state = "idle";
+    view.placeholder.hidden = false;
+    view.placeholder.textContent = `Page ${view.number}`;
+    view.frame.classList.remove("is-rendering", "is-error");
+  }
+
+  private async renderPage(
+    view: PageView,
+    pdf: PDFDocumentProxy,
+    layoutVersion: number,
+  ): Promise<void> {
+    if (view.state !== "idle") return;
+    // Main-page work takes priority over a thumbnail that happens to be drawing.
     this.thumbnailRenderTask?.cancel();
-    this.thumbnailObserver?.disconnect();
-    this.thumbnailObserver = null;
-    this.pendingThumbnails.clear();
-    // A worker still winding down for the previous document must not hold up the next one.
-    this.thumbnailWorker = null;
-    this.state.textLayer?.cancel();
-    this.state.annotationLayer?.destroy();
-    void this.state.loadingTask?.destroy();
-    this.linkService.setDocument(null);
-    this.state.document = null;
-    this.state.loadingTask = null;
-    this.state.renderTask = null;
-    this.pendingTextLayer = null;
-    this.pendingAnnotationLayer = null;
-    this.thumbnailRenderTask = null;
-    this.mainPageRendering = false;
-    this.renderedPage = null;
-    this.arrivalPlacement = "start";
-    this.state.textLayer = null;
-    this.state.annotationLayer = null;
-    this.state.annotationCanvasMap = null;
-    this.state.optionalContentConfigPromise = null;
-    this.elements.thumbnailList.replaceChildren();
-    this.elements.canvas.width = 0;
-    this.elements.canvas.height = 0;
-    this.elements.textLayer.replaceChildren();
-    this.elements.annotationLayer.replaceChildren();
-    this.state.renderVersion += 1;
+    const token = ++view.renderToken;
+    view.state = "rendering";
+    view.frame.classList.add("is-rendering");
+    let renderTask: RenderTask | null = null;
+    let textLayer: TextLayerBuilder | null = null;
+    let annotationLayer: AnnotationLayer | null = null;
+    let committed = false;
+
+    try {
+      const page = await pdf.getPage(view.number);
+      if (token !== view.renderToken || layoutVersion !== this.state.layoutVersion || pdf !== this.state.document) return;
+      const scale = this.state.fitScale * this.state.zoom;
+      const viewport = page.getViewport({ scale });
+      const deviceScale = Math.min(window.devicePixelRatio || 1, 2);
+      const width = view.width;
+      const height = view.height;
+
+      const canvas = document.createElement("canvas");
+      canvas.className = "pdf-canvas";
+      canvas.width = Math.floor(viewport.width * deviceScale);
+      canvas.height = Math.floor(viewport.height * deviceScale);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      canvas.setAttribute("aria-label", `PDF page ${view.number}`);
+
+      const annotationCanvasMap = new Map<string, HTMLCanvasElement>();
+      renderTask = page.render({
+        canvas,
+        viewport,
+        annotationMode: AnnotationMode.ENABLE_FORMS,
+        annotationCanvasMap,
+        optionalContentConfigPromise: this.state.optionalContentConfigPromise ?? undefined,
+        transform: deviceScale === 1 ? undefined : [deviceScale, 0, 0, deviceScale, 0, 0],
+        background: "rgb(255, 255, 255)",
+      });
+      view.renderTask = renderTask;
+
+      // Build every layer away from the visible page, then commit them together.
+      // The placeholder stays visible until the canvas, text, and annotations are ready.
+      textLayer = new TextLayerBuilder({ pdfPage: page });
+      textLayer.div.classList.add("textLayer");
+      textLayer.div.tabIndex = 0;
+      textLayer.div.style.width = `${width}px`;
+      textLayer.div.style.height = `${height}px`;
+      textLayer.div.style.setProperty("--total-scale-factor", String(scale));
+      textLayer.div.setAttribute("aria-label", `Selectable text on page ${view.number}`);
+      view.pendingTextLayer = textLayer;
+      const textLayerPromise = textLayer.render({ viewport, images: undefined as never });
+      const annotationsPromise = page.getAnnotations({ intent: "display" });
+      await Promise.all([renderTask.promise, textLayerPromise]);
+      if (token !== view.renderToken || layoutVersion !== this.state.layoutVersion || pdf !== this.state.document) return;
+
+      const [annotations, optionalContentConfig] = await Promise.all([
+        annotationsPromise,
+        this.state.optionalContentConfigPromise,
+      ]);
+      if (token !== view.renderToken || layoutVersion !== this.state.layoutVersion || pdf !== this.state.document) return;
+      const annotationViewport = viewport.clone({ dontFlip: true });
+      const annotationLayerElement = document.createElement("div");
+      annotationLayerElement.className = "annotationLayer";
+      annotationLayerElement.setAttribute("aria-label", `PDF links and annotations on page ${view.number}`);
+      annotationLayer = new AnnotationLayer({
+        div: annotationLayerElement,
+        accessibilityManager: null,
+        annotationEditorUIManager: null,
+        page,
+        viewport: annotationViewport,
+        structTreeLayer: null,
+        commentManager: null,
+        linkService: this.linkService,
+        annotationStorage: pdf.annotationStorage,
+        annotationCanvasMap,
+      });
+      view.pendingAnnotationLayer = annotationLayer;
+      await annotationLayer.render({
+        viewport: annotationViewport,
+        div: annotationLayerElement,
+        annotations,
+        page,
+        linkService: this.linkService as never,
+        downloadManager: this.downloadManager as never,
+        annotationStorage: pdf.annotationStorage,
+        imageResourcesPath: "/assets/images/",
+        renderForms: true,
+        enableScripting: false,
+        hasJSActions: false,
+        fieldObjects: null,
+        annotationCanvasMap,
+        optionalContentConfig: optionalContentConfig ?? undefined,
+      });
+      if (token !== view.renderToken || layoutVersion !== this.state.layoutVersion || pdf !== this.state.document) return;
+
+      const surface = document.createElement("div");
+      surface.className = "page-surface";
+      surface.style.width = `${width}px`;
+      surface.style.height = `${height}px`;
+      surface.style.setProperty("--total-scale-factor", String(scale));
+      surface.style.setProperty("--scale-round-x", "1px");
+      surface.style.setProperty("--scale-round-y", "1px");
+      surface.append(canvas, textLayer.div, annotationLayerElement);
+
+      view.surface?.remove();
+      view.frame.append(surface);
+      view.surface = surface;
+      view.textLayer = textLayer;
+      view.annotationLayer = annotationLayer;
+      view.pendingTextLayer = null;
+      view.pendingAnnotationLayer = null;
+      view.renderTask = null;
+      view.placeholder.hidden = true;
+      view.frame.classList.remove("is-error");
+      view.state = "rendered";
+      committed = true;
+    } catch (error) {
+      if (isRenderingCancelled(error)) return;
+      if (token === view.renderToken && layoutVersion === this.state.layoutVersion && pdf === this.state.document) {
+        view.state = "failed";
+        view.placeholder.hidden = false;
+        view.placeholder.textContent = `Page ${view.number} could not be rendered.`;
+        view.frame.classList.add("is-error");
+        view.frame.classList.remove("is-rendering");
+        this.callbacks.onToast(`Page ${view.number} could not be rendered.`);
+      }
+    } finally {
+      if (!committed) {
+        textLayer?.cancel();
+        annotationLayer?.destroy();
+        renderTask?.cancel();
+      }
+      if (view.renderTask === renderTask) view.renderTask = null;
+      if (view.pendingTextLayer === textLayer) view.pendingTextLayer = null;
+      if (view.pendingAnnotationLayer === annotationLayer) view.pendingAnnotationLayer = null;
+      if (view.state === "rendering" && token === view.renderToken) {
+        view.state = "idle";
+        view.frame.classList.remove("is-rendering");
+      }
+    }
+  }
+
+  private scrollToPageTop(page: number): void {
+    const span = this.pageSpans.find((candidate) => candidate.page === page);
+    if (!span) return;
+    this.elements.readerScroller.scrollTo({
+      top: Math.max(0, span.top - this.toolbarHeight - this.pageGap),
+      left: 0,
+    });
+  }
+
+  private setCurrentPage(page: number): void {
+    if (page === this.state.page) return;
+    this.state.page = page;
+    this.updateControls();
+    this.callbacks.onPageShown?.(page);
+  }
+
+  private syncViewport(): void {
+    if (!this.state.document || this.pageSpans.length === 0 || this.loadingInitialPage) return;
+    const scroller = this.elements.readerScroller;
+    const current = pageAtPosition(scroller.scrollTop + this.toolbarHeight, this.pageSpans);
+    if (current) this.setCurrentPage(current.page);
+    this.syncPageRenderWindow();
+  }
+
+  private syncPageRenderWindow(): void {
+    if (!this.state.document || this.pageSpans.length === 0) return;
+    const scroller = this.elements.readerScroller;
+    const viewportHeight = this.visibleViewportHeight();
+    const viewportTop = scroller.scrollTop + this.toolbarHeight;
+    const renderMargin = Math.max(viewportHeight, 1) * PAGE_RENDER_PREFETCH_VIEWPORTS;
+    const keepMargin = Math.max(viewportHeight, 1) * PAGE_RENDER_KEEP_VIEWPORTS;
+    const renderTop = viewportTop - renderMargin;
+    const renderBottom = viewportTop + viewportHeight + renderMargin;
+    const keepTop = viewportTop - keepMargin;
+    const keepBottom = viewportTop + viewportHeight + keepMargin;
+
+    const desired = this.pageViews.filter((view) => {
+      const span = this.pageSpans[view.number - 1];
+      return span !== undefined && span.top + span.height > renderTop && span.top < renderBottom;
+    });
+    this.desiredPageRenders = new Set(desired);
+    for (const view of this.pageViews) {
+      const span = this.pageSpans[view.number - 1];
+      const kept = span !== undefined && span.top + span.height > keepTop && span.top < keepBottom;
+      if (!kept) {
+        if (view.state !== "idle") this.unrenderPage(view);
+      } else if (view.state === "rendering" && !this.desiredPageRenders.has(view)) {
+        this.cancelPageRender(view);
+      }
+    }
+
+    this.pageRenderQueue = desired
+      .filter((view) => view.state === "idle")
+      .sort((left, right) => (
+        Math.abs(left.number - this.state.page) - Math.abs(right.number - this.state.page)
+        || left.number - right.number
+      ));
+    if (this.pageRenderQueue.length > 0) this.startPageRenderWorker();
+  }
+
+  private startPageRenderWorker(): void {
+    if (this.pageRenderWorker || !this.state.document) return;
+    const pdf = this.state.document;
+    const worker = (async () => {
+      while (this.state.document === pdf) {
+        const view = this.pageRenderQueue.shift();
+        if (!view) return;
+        if (!this.desiredPageRenders.has(view) || view.state !== "idle") continue;
+        await this.renderPage(view, pdf, this.state.layoutVersion);
+      }
+    })();
+    this.pageRenderWorker = worker;
+    const finish = (): void => {
+      if (this.pageRenderWorker !== worker) return;
+      this.pageRenderWorker = null;
+      if (this.pageRenderQueue.length > 0 && this.state.document) this.startPageRenderWorker();
+    };
+    void worker.then(finish, (error) => {
+      console.error(error);
+      finish();
+    });
   }
 
   private setLoading(message: string): void {
-    window.clearTimeout(this.pageLoadingTimer);
-    this.pageLoadingTimer = undefined;
     this.elements.loadingDetail.textContent = message;
     this.elements.readerLoading.hidden = false;
     this.elements.readerError.hidden = true;
-    this.elements.canvasFrame.hidden = true;
-  }
-
-  private deferPageLoading(message: string, renderVersion: number): void {
-    window.clearTimeout(this.pageLoadingTimer);
-    this.elements.loadingDetail.textContent = message;
-    this.elements.readerLoading.hidden = true;
-    this.pageLoadingTimer = window.setTimeout(() => {
-      this.pageLoadingTimer = undefined;
-      if (renderVersion !== this.state.renderVersion || this.elements.canvasFrame.hidden) return;
-      this.elements.readerLoading.hidden = false;
-    }, PAGE_RENDER_LOADING_DELAY_MS);
   }
 
   private hideLoading(): void {
-    window.clearTimeout(this.pageLoadingTimer);
-    this.pageLoadingTimer = undefined;
     this.elements.readerLoading.hidden = true;
   }
 
@@ -495,21 +941,13 @@ export class PdfReaderController {
   }
 
   private showError(error: unknown): void {
-    window.clearTimeout(this.pageLoadingTimer);
-    this.pageLoadingTimer = undefined;
+    this.loadingInitialPage = false;
     this.elements.errorMessage.textContent = pdfOpenErrorMessage(error);
     this.elements.readerLoading.hidden = true;
-    this.elements.canvasFrame.hidden = true;
+    this.elements.pageStack.hidden = true;
     this.elements.readerError.hidden = false;
     // A document that never opened has no pages to list, so its rail would sit empty beside the message.
     if (!this.state.document) this.elements.readerView.classList.add("sidebar-hidden");
-  }
-
-  private async calculateFitScale(page: PDFPageProxy): Promise<number> {
-    const naturalViewport = page.getViewport({ scale: 1 });
-    const stageWidth = Math.max(this.elements.readerStage.clientWidth - 56, 220);
-    const stageHeight = Math.max(this.elements.readerStage.clientHeight - 56, 240);
-    return Math.min(stageWidth / naturalViewport.width, stageHeight / naturalViewport.height, 1.45);
   }
 
   private destinationLocation(destination: readonly unknown[]): PdfDestinationLocation | null {
@@ -542,212 +980,8 @@ export class PdfReaderController {
     }
   }
 
-  private scrollToDestination(location: PdfDestinationLocation | null): void {
-    this.cancelVimScroll();
-    if (!location) {
-      this.elements.readerStage.scrollTo({ top: 0, left: 0 });
-      return;
-    }
-    const scale = this.state.fitScale * this.state.zoom;
-    const pdf = this.state.document;
-    const destinationPage = this.state.page;
-    void pdf?.getPage(destinationPage).then((page) => {
-      if (pdf !== this.state.document || destinationPage !== this.state.page) return;
-      const viewport = page.getViewport({ scale });
-      const y = location.y ?? page.view[3]!;
-      const [left, top] = viewport.convertToViewportPoint(location.x ?? 0, y);
-      this.elements.readerStage.scrollTo({
-        left: Math.max(0, left + this.elements.canvasFrame.offsetLeft),
-        top: Math.max(0, top + this.elements.canvasFrame.offsetTop),
-      });
-    });
-  }
-
-  private async renderCurrentPage(recalculateFit = false): Promise<void> {
-    this.cancelVimScroll();
-    const pdf = this.state.document;
-    if (!pdf) return;
-
-    const renderVersion = ++this.state.renderVersion;
-    const hadRenderedPage = !this.elements.canvasFrame.hidden;
-    this.state.renderTask?.cancel();
-    this.pendingTextLayer?.cancel();
-    this.pendingAnnotationLayer?.destroy();
-    this.thumbnailRenderTask?.cancel();
-    this.state.renderTask = null;
-    this.pendingTextLayer = null;
-    this.pendingAnnotationLayer = null;
-    this.thumbnailRenderTask = null;
-    this.mainPageRendering = true;
-    if (hadRenderedPage) {
-      this.deferPageLoading(`Rendering page ${this.state.page}…`, renderVersion);
-    } else {
-      this.setLoading(`Rendering page ${this.state.page}…`);
-    }
-
-    let renderTask: RenderTask | null = null;
-    let textLayer: TextLayerBuilder | null = null;
-    let annotationLayer: AnnotationLayer | null = null;
-    let committed = false;
-
-    try {
-      const page = await pdf.getPage(this.state.page);
-      if (renderVersion !== this.state.renderVersion) return;
-      if (recalculateFit) this.state.fitScale = await this.calculateFitScale(page);
-      const scale = this.state.fitScale * this.state.zoom;
-      const viewport = page.getViewport({ scale });
-      const deviceScale = Math.min(window.devicePixelRatio || 1, 2);
-      const width = Math.floor(viewport.width);
-      const height = Math.floor(viewport.height);
-
-      const canvas = this.elements.canvas.cloneNode(false) as HTMLCanvasElement;
-      canvas.width = Math.floor(viewport.width * deviceScale);
-      canvas.height = Math.floor(viewport.height * deviceScale);
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
-
-      const annotationCanvasMap = new Map<string, HTMLCanvasElement>();
-      renderTask = page.render({
-        canvas,
-        viewport,
-        annotationMode: AnnotationMode.ENABLE_FORMS,
-        annotationCanvasMap,
-        optionalContentConfigPromise: this.state.optionalContentConfigPromise ?? undefined,
-        transform: deviceScale === 1 ? undefined : [deviceScale, 0, 0, deviceScale, 0, 0],
-        background: "rgb(255, 255, 255)",
-      });
-      this.state.renderTask = renderTask;
-      // Build every layer away from the visible page, then commit them together.
-      // This keeps the previous page readable while PDF.js prepares the next one.
-      textLayer = new TextLayerBuilder({ pdfPage: page });
-      this.pendingTextLayer = textLayer;
-      textLayer.div.id = "text-layer";
-      textLayer.div.style.width = `${width}px`;
-      textLayer.div.style.height = `${height}px`;
-      textLayer.div.style.setProperty("--total-scale-factor", String(scale));
-      textLayer.div.setAttribute("aria-label", "Select PDF text");
-      const textLayerPromise = textLayer.render({ viewport, images: undefined as never });
-      const annotationsPromise = page.getAnnotations({ intent: "display" });
-      await Promise.all([renderTask.promise, textLayerPromise]);
-      if (renderVersion !== this.state.renderVersion) return;
-
-      const [annotations, optionalContentConfig] = await Promise.all([
-        annotationsPromise,
-        this.state.optionalContentConfigPromise,
-      ]);
-      if (renderVersion !== this.state.renderVersion) return;
-      const annotationViewport = viewport.clone({ dontFlip: true });
-      const annotationLayerElement = document.createElement("div");
-      annotationLayerElement.id = "annotation-layer";
-      annotationLayerElement.className = "annotationLayer";
-      annotationLayerElement.setAttribute("aria-label", "PDF links and annotations");
-      annotationLayer = new AnnotationLayer({
-        div: annotationLayerElement,
-        accessibilityManager: null,
-        annotationEditorUIManager: null,
-        page,
-        viewport: annotationViewport,
-        structTreeLayer: null,
-        commentManager: null,
-        linkService: this.linkService,
-        annotationStorage: pdf.annotationStorage,
-        annotationCanvasMap,
-      });
-      this.pendingAnnotationLayer = annotationLayer;
-      await annotationLayer.render({
-        viewport: annotationViewport,
-        div: annotationLayerElement,
-        annotations,
-        page,
-        linkService: this.linkService as never,
-        downloadManager: this.downloadManager as never,
-        annotationStorage: pdf.annotationStorage,
-        imageResourcesPath: "/assets/images/",
-        renderForms: true,
-        enableScripting: false,
-        hasJSActions: false,
-        fieldObjects: null,
-        annotationCanvasMap,
-        optionalContentConfig: optionalContentConfig ?? undefined,
-      });
-      if (renderVersion !== this.state.renderVersion) {
-        annotationLayer.destroy();
-        return;
-      }
-
-      // Redrawing the page already on screen (zoom, layout, layer visibility) must not lose the reader's place.
-      const stage = this.elements.readerStage;
-      const previousView = this.renderedPage === this.state.page && !this.elements.canvasFrame.hidden
-        ? {
-          top: stage.scrollTop,
-          left: stage.scrollLeft,
-          width: this.elements.pageSurface.offsetWidth,
-          height: this.elements.pageSurface.offsetHeight,
-          marginTop: this.elements.canvasFrame.offsetTop,
-          marginLeft: this.elements.canvasFrame.offsetLeft,
-        }
-        : null;
-
-      this.state.textLayer?.cancel();
-      this.state.annotationLayer?.destroy();
-      this.elements.pageSurface.style.width = `${width}px`;
-      this.elements.pageSurface.style.height = `${height}px`;
-      this.elements.pageSurface.style.setProperty("--total-scale-factor", String(scale));
-      this.elements.pageSurface.style.setProperty("--scale-round-x", "1px");
-      this.elements.pageSurface.style.setProperty("--scale-round-y", "1px");
-      this.elements.canvas.replaceWith(canvas);
-      this.elements.canvas = canvas;
-      this.elements.textLayer.replaceWith(textLayer.div);
-      this.elements.textLayer = textLayer.div;
-      this.elements.annotationLayer.replaceWith(annotationLayerElement);
-      this.elements.annotationLayer = annotationLayerElement;
-      this.state.renderTask = null;
-      this.pendingTextLayer = null;
-      this.pendingAnnotationLayer = null;
-      this.state.textLayer = textLayer;
-      this.state.annotationLayer = annotationLayer;
-      this.state.annotationCanvasMap = annotationCanvasMap;
-      committed = true;
-
-      this.hideLoading();
-      this.elements.readerError.hidden = true;
-      this.elements.canvasFrame.hidden = false;
-      if (previousView) {
-        stage.scrollTo({
-          top: rescaledScrollOffset(previousView.top, previousView.height, height, previousView.marginTop),
-          left: rescaledScrollOffset(previousView.left, previousView.width, width, previousView.marginLeft),
-        });
-      } else {
-        stage.scrollTo({ top: this.arrivalPlacement === "end" ? stage.scrollHeight : 0, left: 0 });
-      }
-      this.arrivalPlacement = "start";
-      this.renderedPage = this.state.page;
-      this.updateControls();
-      this.callbacks.onPageShown?.(this.state.page);
-      this.prefetchAdjacentPages(pdf, this.state.page);
-    } catch (error) {
-      if (isRenderingCancelled(error) || (error instanceof Error && error.name === "AbortException")) return;
-      if (renderVersion === this.state.renderVersion) this.showError(error);
-    } finally {
-      if (!committed) {
-        textLayer?.cancel();
-        annotationLayer?.destroy();
-      }
-      if (this.state.renderTask === renderTask) this.state.renderTask = null;
-      if (this.pendingTextLayer === textLayer) this.pendingTextLayer = null;
-      if (this.pendingAnnotationLayer === annotationLayer) this.pendingAnnotationLayer = null;
-      if (renderVersion === this.state.renderVersion) this.mainPageRendering = false;
-    }
-  }
-
-  private prefetchAdjacentPages(pdf: PDFDocumentProxy, page: number): void {
-    for (const candidate of [page - 1, page + 1]) {
-      if (candidate >= 1 && candidate <= pdf.numPages) void pdf.getPage(candidate).catch(() => undefined);
-    }
-  }
-
   private async waitForThumbnailOpportunity(pdf: PDFDocumentProxy): Promise<boolean> {
-    while (this.mainPageRendering && this.state.document === pdf) {
+    while ((this.pageRenderWorker !== null || this.loadingInitialPage) && this.state.document === pdf) {
       await new Promise<void>((resolve) => window.setTimeout(resolve, 32));
     }
     if (this.state.document !== pdf) return false;
@@ -758,7 +992,9 @@ export class PdfReaderController {
         window.setTimeout(resolve, 32);
       }
     });
-    return !this.mainPageRendering && this.state.document === pdf;
+    return this.pageRenderWorker === null
+      && !this.loadingInitialPage
+      && this.state.document === pdf;
   }
 
   /**
@@ -767,21 +1003,18 @@ export class PdfReaderController {
    * the reader actually looks at rather than one canvas render per page.
    */
   private async renderThumbnails(pdf: PDFDocumentProxy): Promise<void> {
-    let placeholderWidth = THUMBNAIL_WIDTH;
-    let placeholderHeight = Math.round(THUMBNAIL_WIDTH * Math.SQRT2);
-    try {
-      // Reserve each thumbnail's final size up front; drawing must not move the rail under the reader.
-      const viewport = this.thumbnailViewport(await pdf.getPage(1));
-      placeholderWidth = Math.floor(viewport.width);
-      placeholderHeight = Math.floor(viewport.height);
-    } catch {
-      // The main view reports page failures; the rail keeps the default proportions.
-    }
+    const density = Math.min(window.devicePixelRatio || 1, 2);
+    const fallbackSize = this.state.pageSizes[0] ?? DEFAULT_PAGE_SIZE;
+    const fallbackWidth = Math.floor(THUMBNAIL_WIDTH * density);
+    const fallbackHeight = Math.floor(fallbackWidth * fallbackSize.height / fallbackSize.width);
     if (this.state.document !== pdf) return;
 
     const fragment = document.createDocumentFragment();
     const buttons: HTMLButtonElement[] = [];
     for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+      const size = this.state.pageSizes[pageNumber - 1] ?? fallbackSize;
+      const width = Math.floor(THUMBNAIL_WIDTH * density);
+      const height = Math.floor(width * size.height / size.width);
       const button = document.createElement("button");
       button.type = "button";
       button.className = "thumbnail-item";
@@ -793,8 +1026,8 @@ export class PdfReaderController {
       const wrapper = document.createElement("span");
       wrapper.className = "thumbnail-canvas-wrap";
       const canvas = document.createElement("canvas");
-      canvas.width = placeholderWidth;
-      canvas.height = placeholderHeight;
+      canvas.width = Number.isFinite(width) ? width : fallbackWidth;
+      canvas.height = Number.isFinite(height) ? height : fallbackHeight;
       wrapper.append(canvas);
       button.append(number, wrapper);
       buttons.push(button);
@@ -859,7 +1092,7 @@ export class PdfReaderController {
     if (!thumbnail) return "failed";
     try {
       const page = await pdf.getPage(Number(button.dataset.page));
-      if (this.mainPageRendering || this.state.document !== pdf) return "interrupted";
+      if (this.pageRenderWorker !== null || this.loadingInitialPage || this.state.document !== pdf) return "interrupted";
       const viewport = this.thumbnailViewport(page);
       thumbnail.width = Math.floor(viewport.width);
       thumbnail.height = Math.floor(viewport.height);
@@ -873,6 +1106,38 @@ export class PdfReaderController {
     } finally {
       this.thumbnailRenderTask = null;
     }
+  }
+
+  private cancelCurrentWork(): void {
+    this.loadVersion += 1;
+    this.state.layoutVersion += 1;
+    this.loadingInitialPage = false;
+    this.pageRenderQueue = [];
+    this.desiredPageRenders.clear();
+    if (this.scrollFrame !== null) {
+      window.cancelAnimationFrame(this.scrollFrame);
+      this.scrollFrame = null;
+    }
+    for (const view of this.pageViews) this.unrenderPage(view);
+    this.pageViews = [];
+    this.pageSpans = [];
+    this.elements.pageStack.replaceChildren();
+    this.elements.pageStack.hidden = true;
+    this.thumbnailRenderTask?.cancel();
+    this.thumbnailObserver?.disconnect();
+    this.thumbnailObserver = null;
+    this.pendingThumbnails.clear();
+    // A worker still winding down for the previous document must not hold up the next one.
+    this.thumbnailWorker = null;
+    this.thumbnailRenderTask = null;
+    const loadingTask = this.state.loadingTask;
+    this.linkService.setDocument(null);
+    this.state.document = null;
+    this.state.loadingTask = null;
+    this.state.pageSizes = [];
+    this.state.optionalContentConfigPromise = null;
+    this.state.filename = "";
+    void loadingTask?.destroy();
   }
 
   private updateControls(): void {

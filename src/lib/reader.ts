@@ -1,58 +1,38 @@
 export const MIN_ZOOM = 0.6;
 export const MAX_ZOOM = 2;
 export const ZOOM_STEP = 0.1;
-export const VIM_SCROLL_STEP = 56;
-export const VIM_SCROLL_DURATION_MS = 90;
 
-/** Where the viewport starts on a newly shown page. */
-export type PagePlacement = "start" | "end";
-export type VimScrollKey = "j" | "k";
-export type VimPageKey = "d" | "u";
-export type ReaderKeyboardAction = "close-sidebar" | VimScrollKey | VimPageKey;
-
-export interface ReaderKeyboardModifiers {
-  altKey?: boolean;
-  ctrlKey?: boolean;
-  metaKey?: boolean;
+/** A page's vertical extent in the continuous reader's scroll coordinates. */
+export interface PageSpan {
+  page: number;
+  top: number;
+  height: number;
 }
 
-/** Return only shortcuts owned by the reader, leaving browser shortcuts untouched. */
-export function readerKeyboardAction(
-  key: string,
-  modifiers: ReaderKeyboardModifiers,
-): ReaderKeyboardAction | null {
-  if (modifiers.altKey) return null;
-  if (key === "Escape") return "close-sidebar";
-  if (modifiers.metaKey || modifiers.ctrlKey) return null;
-  if (key === "j" || key === "k" || key === "d" || key === "u") return key;
-  return null;
+/**
+ * Return the page whose top is nearest at or after a point in scroll
+ * coordinates. The reader calls this with the top of the visible reading area;
+ * gaps between pages resolve to the following page, and points below the
+ * document resolve to its last page.
+ */
+export function pageAtPosition<T extends PageSpan>(position: number, pages: readonly T[]): T | null {
+  if (pages.length === 0) return null;
+  for (const page of pages) {
+    if (position < page.top + page.height) return page;
+  }
+  return pages[pages.length - 1]!;
 }
 
-/** Return the small vertical movement associated with Vim's line keys. */
-export function vimScrollDelta(key: VimScrollKey): number {
-  return key === "j" ? VIM_SCROLL_STEP : -VIM_SCROLL_STEP;
-}
-
-/** Return fast ease-out progress for Vim's short scroll animation. */
-export function vimScrollProgress(elapsedMs: number): number {
-  const linearProgress = Math.min(Math.max(elapsedMs / VIM_SCROLL_DURATION_MS, 0), 1);
-  return 1 - (1 - linearProgress) ** 3;
-}
-
-/** Return whether a Vim scroll key is already at the corresponding viewport edge. */
-export function isVimScrollBoundary(
-  key: VimScrollKey,
-  scrollTop: number,
-  clientHeight: number,
-  scrollHeight: number,
-): boolean {
-  if (key === "k") return scrollTop <= 0;
-  return scrollTop + clientHeight >= scrollHeight;
-}
-
-/** A line key that runs off a page continues onto the nearest edge of the next one. */
-export function vimPagePlacement(key: VimScrollKey): PagePlacement {
-  return key === "k" ? "end" : "start";
+/**
+ * Space below the final page needed to bring its top under the sticky reader
+ * controls, so the last page can become current even when it is shorter than
+ * the viewport.
+ */
+export function trailingPageSpace(viewportHeight: number, pageHeight: number, gap: number): number {
+  const safeGap = Number.isFinite(gap) ? Math.max(gap, 0) : 0;
+  const safeViewportHeight = Number.isFinite(viewportHeight) ? Math.max(viewportHeight, 0) : 0;
+  const safePageHeight = Number.isFinite(pageHeight) ? Math.max(pageHeight, 0) : 0;
+  return Math.max(safeGap, safeViewportHeight - safePageHeight - safeGap);
 }
 
 /**
@@ -70,11 +50,6 @@ export function rescaledScrollOffset(
   const intoPage = offset - leadingSpace;
   if (intoPage <= 0) return Math.max(offset, 0);
   return leadingSpace + intoPage * (nextSize / previousSize);
-}
-
-/** Return the document-page movement associated with Vim's page keys. */
-export function vimPageDelta(key: VimPageKey): -1 | 1 {
-  return key === "d" ? 1 : -1;
 }
 
 export function clampPage(page: number, pageCount: number): number {

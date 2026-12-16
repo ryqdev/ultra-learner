@@ -17,7 +17,6 @@ import {
   MIN_READER_MAIN_WIDTH,
   clampChatPanelWidth,
 } from "../lib/layout.ts";
-import { readerKeyboardAction } from "../lib/reader.ts";
 import { THEME_STORAGE_KEY } from "../lib/theme.ts";
 import type { SessionSummary } from "../lib/sessions.ts";
 
@@ -142,16 +141,13 @@ new ModelConfigPanelController();
 const reader = new PdfReaderController(
   {
     readerView,
-    readerStage: requiredElement("reader-stage"),
+    readerScroller: requiredElement("reader-scroll"),
+    readerToolbar: requiredElement("reader-toolbar"),
     readerLoading: requiredElement("reader-loading"),
     loadingDetail: requiredElement("loading-detail"),
     readerError: requiredElement("reader-error"),
     errorMessage: requiredElement("error-message"),
-    canvasFrame: requiredElement("canvas-frame"),
-    pageSurface: requiredElement("page-surface"),
-    canvas: requiredElement<HTMLCanvasElement>("pdf-canvas"),
-    textLayer: requiredElement<HTMLDivElement>("text-layer"),
-    annotationLayer: requiredElement<HTMLDivElement>("annotation-layer"),
+    pageStack: requiredElement("page-stack"),
     thumbnailList: requiredElement("thumbnail-list"),
     documentTitle: requiredElement("document-title"),
     pageInput: requiredElement<HTMLInputElement>("page-input"),
@@ -187,7 +183,7 @@ function saveProgressNow(): void {
   }).catch(() => undefined);
 }
 
-/** Wait for page turns to settle so paging quickly through a document writes once. */
+/** Wait for page changes to settle so scrolling through a document writes once. */
 function scheduleProgressSave(): void {
   window.clearTimeout(progressTimer);
   progressTimer = window.setTimeout(saveProgressNow, 400);
@@ -586,30 +582,12 @@ for (const button of themeButtons) {
   });
 }
 
-function isEditableTarget(target: EventTarget | null): boolean {
-  return target instanceof HTMLInputElement
-    || target instanceof HTMLTextAreaElement
-    || target instanceof HTMLSelectElement
-    || (target instanceof HTMLElement && target.isContentEditable);
-}
-
 window.addEventListener("keydown", (event) => {
   if (sessionDeleteDialog.open) return;
   if (event.key === "Escape" && appShell.classList.contains("sidebar-open")) {
     setMobileSidebarOpen(false);
     appSidebarToggle.focus();
-    return;
   }
-  if (!reader.documentLoaded || isEditableTarget(event.target)) return;
-  const action = readerKeyboardAction(event.key, event);
-  if (action === "close-sidebar") {
-    reader.closeSidebar();
-    refreshReaderLayout();
-    return;
-  }
-  if (!action) return;
-  event.preventDefault();
-  reader.vimNavigate(action);
 });
 
 window.addEventListener("resize", () => window.requestAnimationFrame(fitChatPanelWidth));

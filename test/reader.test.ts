@@ -5,18 +5,13 @@ import {
   MIN_ZOOM,
   clampPage,
   clampZoom,
-  isVimScrollBoundary,
   nextZoom,
-  readerKeyboardAction,
+  pageAtPosition,
   readingProgress,
   rescaledScrollOffset,
-  VIM_SCROLL_DURATION_MS,
-  VIM_SCROLL_STEP,
-  vimPageDelta,
-  vimPagePlacement,
-  vimScrollDelta,
-  vimScrollProgress,
+  trailingPageSpace,
   zoomLabel,
+  type PageSpan,
 } from "../src/lib/reader.ts";
 
 describe("reader state helpers", () => {
@@ -43,17 +38,31 @@ describe("reader state helpers", () => {
     expect(readingProgress(1, 0)).toBe(0);
   });
 
-  test("maps Vim navigation keys to predictable movements", () => {
-    expect(VIM_SCROLL_STEP).toBe(56);
-    expect(vimScrollDelta("j")).toBe(56);
-    expect(vimScrollDelta("k")).toBe(-56);
-    expect(VIM_SCROLL_DURATION_MS).toBe(90);
-    expect(vimScrollProgress(-1)).toBe(0);
-    expect(vimScrollProgress(45)).toBeCloseTo(0.875);
-    expect(vimScrollProgress(90)).toBe(1);
-    expect(vimScrollProgress(180)).toBe(1);
-    expect(vimPageDelta("d")).toBe(1);
-    expect(vimPageDelta("u")).toBe(-1);
+  test("finds the page at the top of the reading viewport", () => {
+    const pages: PageSpan[] = [
+      { page: 1, top: 24, height: 100 },
+      { page: 2, top: 148, height: 200 },
+      { page: 3, top: 372, height: 50 },
+    ];
+
+    expect(pageAtPosition(0, pages)?.page).toBe(1);
+    expect(pageAtPosition(24, pages)?.page).toBe(1);
+    expect(pageAtPosition(123.9, pages)?.page).toBe(1);
+    // The point enters the gap after a page; the following page is current.
+    expect(pageAtPosition(124, pages)?.page).toBe(2);
+    expect(pageAtPosition(140, pages)?.page).toBe(2);
+    expect(pageAtPosition(348, pages)?.page).toBe(3);
+    expect(pageAtPosition(370, pages)?.page).toBe(3);
+    expect(pageAtPosition(422, pages)?.page).toBe(3);
+    expect(pageAtPosition(1_000, pages)?.page).toBe(3);
+    expect(pageAtPosition(0, [])).toBeNull();
+  });
+
+  test("reserves enough space below the last page to align its top", () => {
+    expect(trailingPageSpace(800, 200, 24)).toBe(576);
+    expect(trailingPageSpace(800, 776, 24)).toBe(24);
+    expect(trailingPageSpace(800, 1_000, 24)).toBe(24);
+    expect(trailingPageSpace(0, 0, 24)).toBe(24);
   });
 
   test("keeps the reading position when the same page is drawn at another size", () => {
@@ -66,34 +75,5 @@ describe("reader state helpers", () => {
     expect(rescaledScrollOffset(0, 1000, 2000)).toBe(0);
     expect(rescaledScrollOffset(300, 0, 1100)).toBe(0);
     expect(rescaledScrollOffset(Number.NaN, 1000, 1100)).toBe(0);
-  });
-
-  test("continues a line scroll onto the adjoining edge of the next page", () => {
-    expect(vimPagePlacement("j")).toBe("start");
-    expect(vimPagePlacement("k")).toBe("end");
-  });
-
-  test("leaves browser zoom shortcuts unhandled", () => {
-    expect(readerKeyboardAction("+", { metaKey: true })).toBeNull();
-    expect(readerKeyboardAction("=", { metaKey: true })).toBeNull();
-    expect(readerKeyboardAction("-", { metaKey: true })).toBeNull();
-    expect(readerKeyboardAction("+", { ctrlKey: true })).toBeNull();
-  });
-
-  test("recognizes only unmodified reader navigation shortcuts", () => {
-    expect(readerKeyboardAction("Escape", {})).toBe("close-sidebar");
-    expect(readerKeyboardAction("j", {})).toBe("j");
-    expect(readerKeyboardAction("d", {})).toBe("d");
-    expect(readerKeyboardAction("j", { metaKey: true })).toBeNull();
-    expect(readerKeyboardAction("d", { altKey: true })).toBeNull();
-  });
-
-  test("detects the viewport edge for Vim scroll keys", () => {
-    expect(isVimScrollBoundary("j", 600, 400, 1000)).toBe(true);
-    expect(isVimScrollBoundary("j", 599, 400, 1000)).toBe(false);
-    expect(isVimScrollBoundary("k", 0, 400, 1000)).toBe(true);
-    expect(isVimScrollBoundary("k", 1, 400, 1000)).toBe(false);
-    expect(isVimScrollBoundary("j", 0, 400, 400)).toBe(true);
-    expect(isVimScrollBoundary("k", 0, 400, 400)).toBe(true);
   });
 });
