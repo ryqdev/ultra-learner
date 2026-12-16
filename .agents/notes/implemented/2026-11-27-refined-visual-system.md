@@ -14,7 +14,7 @@ Interface text uses an 11.5–15.5px scale in the platform's system sans-serif. 
 
 The Library upload card is a solid surface whose dashed drop guide appears only while a file is dragged over it. Recents rows reveal their delete control on hover or focus, and it is always visible on devices without hover. In reading mode the control strip is forty-four pixels tall, slightly translucent, and groups page and zoom controls into recessed segments instead of separating them with dividers. Thumbnails fill a 132-pixel slot, with the page number below, and are drawn at the display's pixel density up to the 2× cap the main page uses, so they are not stretched on a high-density screen. The reading stage, like the side panels, uses thin scrollbars in the theme's colors. Overlay panels cast their shadow only while open.
 
-Markup, element IDs, class names toggled by browser code, layout breakpoints, and grid mechanics are unchanged. The canvas frame's margin stays within the 28 pixels per side that fit-to-view reserves. The stage is a grid whose side tracks are at least 24 pixels wide, so a page zoomed past the stage keeps that gutter at both ends of its scroll range instead of touching the panels.
+At the time, markup, element IDs, class names toggled by browser code, layout breakpoints, and grid mechanics were unchanged; the [continuous-scrolling decision](2026-12-16-continuous-pdf-scrolling.md) later changed the reader markup and scrolling arrangement. The canvas frame's margin stays within the 28 pixels per side that fit-to-view reserves. The stage is a grid whose side tracks are at least 24 pixels wide, so a page zoomed past the stage keeps that gutter at both ends of its scroll range instead of touching the panels.
 
 ## Alternatives considered
 

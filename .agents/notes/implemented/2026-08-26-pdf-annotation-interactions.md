@@ -8,7 +8,7 @@ The reader rendered each page as a canvas with selectable text, but it omitted t
 
 ## Decision
 
-Each current page renders PDF.js's `AnnotationLayer` above its canvas and text layer using the same viewport and document annotation storage. A small reader-owned link service resolves named and explicit PDF destinations through `PDFDocumentProxy`, changes the current page, and applies supported destination coordinates after rendering. Common PDF page actions map to the reader's existing navigation controls. External URLs open in a separate tab with referrer isolation, while embedded attachments stay browser-local and open or download through blob URLs.
+Each rendered page places PDF.js's `AnnotationLayer` above its canvas and text layer using the same viewport and document annotation storage. A small reader-owned link service resolves named and explicit PDF destinations through `PDFDocumentProxy`, scrolls to the target page, and applies supported destination coordinates. The [continuous-scrolling decision](2026-12-16-continuous-pdf-scrolling.md) later moved the reader from one current annotation layer to one per rendered page. Common PDF page actions map to the reader's existing navigation controls. External URLs open in a separate tab with referrer isolation, while embedded attachments stay browser-local and open or download through blob URLs.
 
 The repository serves PDF.js's annotation stylesheet and image resources from the installed dependency. JavaScript actions remain disabled because running document-provided scripts would cross the local-file trust boundary; unsupported named actions produce an explicit message rather than silently doing nothing. Box-selection mode disables annotation hit targets until text mode is restored.
 
