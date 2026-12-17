@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.4.0](https://github.com/ryqdev/ultra-learner/compare/v0.3.0...v0.4.0) (2026-12-17)
+
+
+### Features
+
+* replace Vim reader shortcuts with continuous scrolling ([b41b3b1](https://github.com/ryqdev/ultra-learner/commit/b41b3b14670b5c03e91c09d88bb466e08f82b875))
+* replace Vim reader shortcuts with continuous scrolling ([e8f3e70](https://github.com/ryqdev/ultra-learner/commit/e8f3e70179f570faf4773c74328499525fb6e558))
+* simplify the reader interface and remove the AI Guide ([fa44723](https://github.com/ryqdev/ultra-learner/commit/fa447234023cf414e8233229362e2ea90a5aafa5))
+
+
+### Bug Fixes
+
+* label the reader's Library and Pages controls and keep the scrollbar below the strip ([49ddf84](https://github.com/ryqdev/ultra-learner/commit/49ddf8467a3042ef3817e6f55c55b8d7cccdb0c0))
+* label the reader's Library and Pages controls and keep the scrollbar below the strip ([9a3d948](https://github.com/ryqdev/ultra-learner/commit/9a3d94807001702ebeb76374debd1f4b8f05e099))
+
 ## [0.3.0](https://github.com/ryqdev/ultra-learner/compare/v0.2.0...v0.3.0) (2026-11-28)
 
 
