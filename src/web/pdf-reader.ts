@@ -47,7 +47,7 @@ const DEFAULT_PAGE_SIZE = { width: 612, height: 792 };
 export interface PdfReaderElements {
   readerView: HTMLElement;
   readerScroller: HTMLElement;
-  readerToolbar: HTMLElement;
+  pagesToggle: HTMLButtonElement;
   readerLoading: HTMLElement;
   loadingDetail: HTMLElement;
   readerError: HTMLElement;
@@ -157,7 +157,6 @@ export class PdfReaderController {
   private pageRenderQueue: PageView[] = [];
   private desiredPageRenders = new Set<PageView>();
   private pageRenderWorker: Promise<void> | null = null;
-  private toolbarHeight = 0;
   private pageGap = 0;
   private thumbnailRenderTask: RenderTask | null = null;
   private thumbnailObserver: IntersectionObserver | null = null;
@@ -208,7 +207,7 @@ export class PdfReaderController {
     this.elements.readerLoading.hidden = false;
     this.elements.readerError.hidden = true;
     this.elements.pageStack.hidden = true;
-    this.elements.readerView.classList.toggle("sidebar-hidden", !pagesRailStartsOpen(window.innerWidth));
+    this.setSidebarOpen(pagesRailStartsOpen(window.innerWidth));
   }
 
   public async loadPdf(data: Uint8Array, filename: string, initialPage = 1): Promise<boolean> {
@@ -332,7 +331,7 @@ export class PdfReaderController {
     const y = location.y ?? pdfPage.view[3]!;
     const [left, top] = viewport.convertToViewportPoint(location.x ?? 0, y);
     this.elements.readerScroller.scrollTo({
-      top: Math.max(0, span.top + top - this.toolbarHeight),
+      top: Math.max(0, span.top + top),
       left: Math.max(0, span.left + left),
     });
     this.syncViewport();
@@ -370,11 +369,17 @@ export class PdfReaderController {
   }
 
   public toggleSidebar(): void {
-    this.elements.readerView.classList.toggle("sidebar-hidden");
+    this.setSidebarOpen(this.elements.readerView.classList.contains("sidebar-hidden"));
   }
 
   public closeSidebar(): void {
-    this.elements.readerView.classList.add("sidebar-hidden");
+    this.setSidebarOpen(false);
+  }
+
+  private setSidebarOpen(open: boolean): void {
+    this.elements.readerView.classList.toggle("sidebar-hidden", !open);
+    this.elements.pagesToggle.setAttribute("aria-expanded", String(open));
+    this.elements.pagesToggle.title = open ? "Hide page thumbnails" : "Show page thumbnails";
   }
 
   public refreshLayout(): void {
@@ -541,13 +546,12 @@ export class PdfReaderController {
   }
 
   private refreshLayoutMetrics(): void {
-    this.toolbarHeight = this.elements.readerToolbar.offsetHeight;
     const rowGap = Number.parseFloat(window.getComputedStyle(this.elements.pageStack).rowGap);
     this.pageGap = Number.isFinite(rowGap) ? rowGap : 0;
   }
 
   private visibleViewportHeight(): number {
-    return Math.max(this.elements.readerScroller.clientHeight - this.toolbarHeight, 0);
+    return this.elements.readerScroller.clientHeight;
   }
 
   private calculateFitScale(size: PageSize): number {
@@ -596,7 +600,7 @@ export class PdfReaderController {
   private captureScrollAnchor(): ScrollAnchor | null {
     if (this.pageSpans.length === 0) return null;
     const scroller = this.elements.readerScroller;
-    const readingLine = scroller.scrollTop + this.toolbarHeight;
+    const readingLine = scroller.scrollTop;
     const span = pageAtPosition(readingLine, this.pageSpans) ?? this.pageSpans[0]!;
     return {
       page: span.page,
@@ -617,7 +621,7 @@ export class PdfReaderController {
       ? rescaledScrollOffset(anchor.leftOffset, anchor.width, span.width)
       : anchor.leftOffset;
     this.elements.readerScroller.scrollTo({
-      top: Math.max(0, span.top + topOffset - this.toolbarHeight),
+      top: Math.max(0, span.top + topOffset),
       left: Math.max(0, span.left + leftOffset),
     });
   }
@@ -832,7 +836,7 @@ export class PdfReaderController {
     const span = this.pageSpans.find((candidate) => candidate.page === page);
     if (!span) return;
     this.elements.readerScroller.scrollTo({
-      top: Math.max(0, span.top - this.toolbarHeight - this.pageGap),
+      top: Math.max(0, span.top - this.pageGap),
       left: 0,
     });
   }
@@ -847,7 +851,7 @@ export class PdfReaderController {
   private syncViewport(): void {
     if (!this.state.document || this.pageSpans.length === 0 || this.loadingInitialPage) return;
     const scroller = this.elements.readerScroller;
-    const current = pageAtPosition(scroller.scrollTop + this.toolbarHeight, this.pageSpans);
+    const current = pageAtPosition(scroller.scrollTop, this.pageSpans);
     if (current) this.setCurrentPage(current.page);
     this.syncPageRenderWindow();
   }
@@ -856,7 +860,7 @@ export class PdfReaderController {
     if (!this.state.document || this.pageSpans.length === 0) return;
     const scroller = this.elements.readerScroller;
     const viewportHeight = this.visibleViewportHeight();
-    const viewportTop = scroller.scrollTop + this.toolbarHeight;
+    const viewportTop = scroller.scrollTop;
     const renderMargin = Math.max(viewportHeight, 1) * PAGE_RENDER_PREFETCH_VIEWPORTS;
     const keepMargin = Math.max(viewportHeight, 1) * PAGE_RENDER_KEEP_VIEWPORTS;
     const renderTop = viewportTop - renderMargin;
@@ -939,7 +943,7 @@ export class PdfReaderController {
     this.elements.pageStack.hidden = true;
     this.elements.readerError.hidden = false;
     // A document that never opened has no pages to list, so its rail would sit empty beside the message.
-    if (!this.state.document) this.elements.readerView.classList.add("sidebar-hidden");
+    if (!this.state.document) this.setSidebarOpen(false);
   }
 
   private destinationLocation(destination: readonly unknown[]): PdfDestinationLocation | null {

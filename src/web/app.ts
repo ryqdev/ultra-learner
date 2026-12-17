@@ -89,7 +89,7 @@ const reader = new PdfReaderController(
   {
     readerView,
     readerScroller: requiredElement("reader-scroll"),
-    readerToolbar: requiredElement("reader-toolbar"),
+    pagesToggle: sidebarToggle,
     readerLoading: requiredElement("reader-loading"),
     loadingDetail: requiredElement("loading-detail"),
     readerError: requiredElement("reader-error"),

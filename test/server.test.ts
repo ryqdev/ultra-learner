@@ -103,6 +103,11 @@ describe("web server", () => {
     expect(page).toContain('class="page-stack" id="page-stack"');
     expect(page).toContain('class="reader-scroll" id="reader-scroll"');
     expect(page).toContain('class="reader-toolbar" id="reader-toolbar"');
+    // The way back to the Library is named on screen, not left to an icon.
+    const libraryButton = page.match(/<button[^>]*id="reader-library"[^>]*>([\s\S]*?)<\/button>/)?.[1] ?? "";
+    expect(libraryButton.replace(/<[^>]*>/g, "").trim()).toBe("Library");
+    // The Pages toggle reports the rail it opens, which starts closed until a document is shown.
+    expect(page).toMatch(/id="sidebar-toggle"[^>]*aria-controls="reader-sidebar"[^>]*aria-expanded="false"/);
     expect(page).not.toContain('class="keyboard-hint"');
     expect(page).not.toContain("j/k scroll");
     expect(page).not.toContain('id="document-meta"');

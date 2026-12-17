@@ -10,7 +10,7 @@ The single-page model also made Vimium's scroll target fragile. Its active targe
 
 ## Decision
 
-The reader now renders all pages as a vertical stack in one scrolling container. The toolbar is a sticky child of that same container, so clicking a toolbar control leaves the toolbar's scrollable ancestor as the reading container.
+The reader now renders all pages as a vertical stack in one scrolling container. The toolbar is a sticky child of that same container, so clicking a toolbar control leaves the toolbar's scrollable ancestor as the reading container. The later [legible reader strip](2026-12-17-legible-reader-strip.md) decision keeps it a child of the container but positions it above the scrolling area instead of making it sticky.
 
 Page viewports are measured when the document opens and reserved as a correctly sized slot for every page. Main-page canvases, text layers, and annotation layers are created for pages within one viewport of the reading position and released once they are more than two viewports away. This keeps a long document's open and render cost tied to the visible reading area while still giving every page a stable position. A placeholder names pages that are not yet rendered.
 

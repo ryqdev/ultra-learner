@@ -18,7 +18,7 @@
   --surface: #ffffff;
   --panel: #fcfbf9;
   --stage: #e8e6e0;
-  --toolbar: rgba(251, 250, 247, 0.82);
+  --toolbar: #f8f7f3;
 
   --ink: #1b1a17;
   --ink-soft: #46443f;
@@ -79,7 +79,7 @@ body.is-dark {
   --surface: #1e1e1c;
   --panel: #181817;
   --stage: #0d0d0c;
-  --toolbar: rgba(22, 22, 21, 0.82);
+  --toolbar: #141413;
 
   --ink: #ecebe7;
   --ink-soft: #c8c6c0;
@@ -871,6 +871,7 @@ main {
 
 /* Reader surface */
 
+/* The top padding is the control strip's place; the scrolling surface starts below it. */
 .reader-main {
   position: relative;
   display: block;
@@ -879,14 +880,17 @@ main {
   height: 100%;
   min-width: 0;
   min-height: 0;
+  padding-top: var(--toolbar-height);
   overflow: hidden;
 }
 
 /*
- * The toolbar stays in the scrolling document so Vimium keeps this container
- * as its scroll target after a toolbar control is clicked. The page sits in
- * the middle track of a grid whose side tracks never close up, so a page
- * zoomed past the stage keeps a gutter at both ends of its scroll range.
+ * The toolbar stays inside this container so Vimium keeps it as its scroll
+ * target after a toolbar control is clicked. This element must stay
+ * unpositioned: the toolbar is placed against `.reader-main` instead, so it
+ * neither scrolls nor shares a row with this container's scrollbar. The page
+ * sits in the middle track of a grid whose side tracks never close up, so a
+ * page zoomed past the stage keeps a gutter at both ends of its scroll range.
  */
 .reader-scroll {
   display: flex;
@@ -1047,12 +1051,12 @@ main {
 /* Reader control strip */
 
 .reader-toolbar {
-  position: sticky;
+  position: absolute;
   top: 0;
+  right: 0;
   left: 0;
   z-index: 11;
   display: flex;
-  flex: 0 0 var(--toolbar-height);
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -1061,8 +1065,6 @@ main {
   padding: 0 8px;
   border-bottom: 1px solid var(--hairline);
   background: var(--toolbar);
-  backdrop-filter: saturate(160%) blur(16px);
-  -webkit-backdrop-filter: saturate(160%) blur(16px);
 }
 
 .toolbar-edge,
@@ -1137,6 +1139,36 @@ main {
 
 .tool-button[aria-pressed="true"] {
   color: var(--ink);
+}
+
+/* Library carries its name, so the way out of the reader does not depend on reading an icon. */
+.tool-button-labeled {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  width: auto;
+  padding: 0 10px 0 5px;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+}
+
+/* An open rail shows in the toggle: the button reads as pressed and its icon's panel fills in. */
+.pages-toggle[aria-expanded="true"],
+.pages-toggle[aria-expanded="true"]:hover {
+  color: var(--ink);
+  background: var(--fill-strong);
+}
+
+.pages-toggle-rail {
+  fill: currentColor;
+  stroke: none;
+  opacity: 0;
+  transition: opacity 140ms var(--ease);
+}
+
+.pages-toggle[aria-expanded="true"] .pages-toggle-rail {
+  opacity: 0.32;
 }
 
 .page-input-wrap {
