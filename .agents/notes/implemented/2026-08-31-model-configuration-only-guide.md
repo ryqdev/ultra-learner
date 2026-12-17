@@ -14,6 +14,8 @@ The reader removes the prompt composer, conversation messages, PDF-context card,
 
 The later [removal of the unreachable chat groundwork](2026-11-26-remove-unreachable-chat-groundwork.md) supersedes the retention of that transport and those selection helpers; the configuration-only guide described here is unchanged.
 
+The later [simplified reader interface](2026-12-17-simplified-reader-interface.md) decision removes the AI Guide itself, with its profiles, model discovery, connection test, and their server routes, and supersedes this decision.
+
 ## Alternatives considered
 
 **Remove only the Ask-this-PDF heading.** The composer, selection card, and New chat action would still expose the same unfinished interaction without its empty-state label.

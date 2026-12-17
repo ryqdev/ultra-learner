@@ -6,24 +6,15 @@ Self-hosting is single-user by design. Everyone who gets through the gateway sha
 
 ## A gateway that authenticates visitors is required
 
-The reader has no accounts. Anyone who can reach it can:
-
-- list, download, upload, and delete every saved PDF through `/api/sessions`;
-- make the server send requests to any HTTP(S) Base URL through the model routes (`/api/chat/models` and `/api/chat/test`) and read the answers, including addresses on the server's private network.
-
-The browser also sends model API keys to the server in the `Authorization` header, so the connection between the browser and the server must use HTTPS.
+The reader has no accounts. Anyone who can reach it can list, download, upload, and delete every saved PDF through `/api/sessions`.
 
 Always put the reader behind a gateway that authenticates every visitor and terminates HTTPS, such as Tailscale Serve, Cloudflare Access, oauth2-proxy, or Caddy or nginx with an authentication service. The reader cannot detect whether one is in front of it. Starting it with a `--host` address other than loopback prints a warning as a reminder.
 
 The gateway must:
 
 - **Authenticate every request** before it reaches the reader, including `/assets/` and `/api/` paths.
-- **Not use HTTP Basic authentication.** The reader sends model API keys as `Authorization: Bearer …` when it fetches models or tests a connection. That header replaces the browser's Basic credentials on those requests, so a Basic-auth gateway refuses them. A gateway that keeps its sign-in in a cookie or relies on network identity works.
 - **Accept request bodies slightly larger than 100 MiB** (104,857,600 bytes), the reader's PDF upload limit. Then the reader, not the gateway, explains why a file is too large.
-- **Wait more than 60 seconds for a response.** The reader gives a model provider up to 60 seconds before answering with `504`.
 - **Forward a host name the reader accepts.** See [Host names](#host-names).
-
-After setup, open the AI Guide and fetch models with a working profile. If the gateway itself answers `401` or redirects to its sign-in page, it is treating the reader's API key as its own credentials and needs to authenticate by its cookie instead.
 
 ## Options
 
@@ -90,7 +81,7 @@ Caddy passes the visitor's `Host` header to the reader, so the domain must be al
 
 ### Limits on other gateways
 
-nginx refuses bodies over 1 MB and gives up on an upstream after 60 seconds by default, so both settings need raising:
+nginx refuses bodies over 1 MB by default, so that limit needs raising:
 
 ```nginx
 client_max_body_size 101m;
@@ -98,7 +89,6 @@ client_max_body_size 101m;
 location / {
     proxy_pass http://127.0.0.1:8881;
     proxy_set_header Host $host;
-    proxy_read_timeout 90s;
 }
 ```
 
@@ -166,10 +156,8 @@ Everything the server keeps is in the data directory:
 
 Back up the whole data directory. Copying it while the reader runs is safe. A session directory appears only after its upload is complete, and position updates replace `progress.json` by renaming. Entries named `.incoming-*` and `progress.json.*.tmp` are unfinished writes that the reader removes on a later start; skip them. To restore, stop the reader, put the directory back, and start it again.
 
-Saved model profiles, including their API keys, and the theme choice are not on the server. They stay in each browser's storage for the site address.
+The theme choice is not on the server. It stays in each browser's storage for the site address.
 
 ## What changes when the reader is self-hosted
 
-- **Model profiles do not follow you.** `localStorage` is scoped to the site address, so profiles saved at `http://127.0.0.1:8881` do not appear at `https://reader.example.com`. Each browser and device keeps its own.
-- **Local provider presets point at the server.** The Ollama (`http://127.0.0.1:11434/v1`) and LM Studio (`http://127.0.0.1:1234/v1`) presets reach those programs on the server, not on the device you read from. Use an address the server can reach.
 - **One shared library.** Every visitor who passes the gateway sees, opens, and can delete the same sessions, and reading positions are shared with them.

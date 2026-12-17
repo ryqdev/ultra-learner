@@ -12,7 +12,7 @@ Each entry into reading mode starts with the Pages rail open and the AI Guide cl
 
 This decision supersedes the closed-thumbnail default in [the focused reader chrome decision](2026-08-28-focused-reader-chrome.md). It does not change the model configuration workflow itself.
 
-The later [overlay Pages rail](2026-11-27-overlay-pages-rail-starts-closed.md) decision limits the open default to layouts where the rail has a column of its own. Where the rail lies over the page, it starts closed.
+The later [overlay Pages rail](2026-11-27-overlay-pages-rail-starts-closed.md) decision limits the open default to layouts where the rail has a column of its own. Where the rail lies over the page, it starts closed. The later [simplified reader interface](2026-12-17-simplified-reader-interface.md) decision removes the AI Guide, so only the Pages rail default remains.
 
 ## Alternatives considered
 

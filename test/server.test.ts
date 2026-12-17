@@ -6,7 +6,6 @@ import { join } from "node:path";
 import path from "node:path";
 
 import { createAppServer, resolveContainedPath } from "../src/server.ts";
-import { CHAT_MODELS_PATH, CHAT_TEST_PATH, CHAT_TEST_MESSAGE } from "../src/lib/chat.ts";
 import { THEME_STORAGE_KEY } from "../src/lib/theme.ts";
 
 let server: ReturnType<typeof createAppServer> | undefined;
@@ -54,37 +53,44 @@ describe("web server", () => {
       "Read with intention",
       ">Workspace<",
       'id="topbar-title">Library',
+      "Make every page",
     ]) {
       expect(page).not.toContain(removedCopy);
     }
     expect(page).not.toContain('id="sample-button"');
     expect(page).not.toContain('id="site-footer"');
     expect(page).toContain("Choose PDF");
-    expect(page).toContain('class="reader-view chat-collapsed" id="reader-view"');
-    expect(page).toContain('class="chat-panel is-collapsed" id="chat-panel"');
-    expect(page).toContain('id="chat-resize-handle"');
-    expect(page).toContain('role="separator"');
-    expect(page).toContain('id="chat-config-form"');
-    expect(page).toContain('<form class="chat-config-form" id="chat-config-form">');
+    expect(page).toContain('class="reader-view" id="reader-view"');
     // The page applies the theme itself before the bundle loads; both must use one storage key.
     expect(page).toContain(`localStorage.getItem("${THEME_STORAGE_KEY}")`);
     expect(page.indexOf("localStorage.getItem")).toBeLessThan(page.indexOf('id="app-shell"'));
     expect(page).toContain('id="theme-button"');
     expect(page).toContain('id="reader-theme-button"');
-    expect(page).toContain('id="chat-profile-name"');
-    expect(page).toContain('id="chat-provider-preset"');
-    expect(page).toContain('id="chat-api-key-toggle"');
-    expect(page).toContain('id="chat-fetch-models"');
-    expect(page).toContain('id="chat-model"');
-    expect(page).toContain('id="chat-reasoning-effort"');
-    expect(page).toContain('id="chat-config-summary"');
-    expect(page).toContain("Model configuration");
-    expect(page).toContain('class="ai-panel-trigger"');
-    expect(page).toContain('aria-label="Open AI guide" aria-controls="chat-panel" aria-expanded="false"');
-    expect(page).toContain('aria-controls="chat-panel"');
-    expect(page).toContain("Save &amp; use model");
-    expect(page).toContain("Ollama · local");
-    expect(page).toContain('data-placeholder="true"');
+    // The reader has no AI Guide: no panel, no toolbar trigger, no model settings.
+    for (const removedControl of [
+      'id="chat-panel"',
+      'id="chat-toggle"',
+      'id="chat-config-form"',
+      'id="chat-resize-handle"',
+      "Model configuration",
+    ]) {
+      expect(page).not.toContain(removedControl);
+    }
+    // Controls the simplified interface no longer offers.
+    for (const removedControl of [
+      'id="topbar-title"',
+      'id="sidebar-library"',
+      'id="sidebar-refresh"',
+      'id="history-count"',
+      'id="app-sidebar-collapse"',
+      'id="previous-page"',
+      'id="next-page"',
+      'id="progress-bar"',
+    ]) {
+      expect(page).not.toContain(removedControl);
+    }
+    expect(page).toContain('id="page-input"');
+    expect(page).toContain('id="progress-label"');
     expect(page).not.toContain('id="new-session-button"');
     expect(page).not.toContain('id="new-file-button"');
     expect(page).not.toContain('id="sidebar-new-chat"');
@@ -135,18 +141,15 @@ describe("web server", () => {
     const postResponse = await fetch(server.url, { method: "POST" });
     expect(postResponse.status).toBe(405);
 
-    const chatTestGetResponse = await fetch(new URL(CHAT_TEST_PATH, server.url));
-    expect(chatTestGetResponse.status).toBe(405);
-    expect(chatTestGetResponse.headers.get("allow")).toBe("POST");
-
-    const chatModelsGetResponse = await fetch(new URL(CHAT_MODELS_PATH, server.url));
-    expect(chatModelsGetResponse.status).toBe(405);
-    expect(chatModelsGetResponse.headers.get("allow")).toBe("POST");
-
-    const pageResponse = await fetch(server.url);
-    const page = await pageResponse.text();
-    expect(page).toContain('id="chat-toggle"');
-    expect(page).not.toContain('id="new-session-button"');
+    // The model routes are gone, so a POST falls through to the static handler like any unknown path.
+    for (const removedRoute of ["/api/chat/models", "/api/chat/test", "/api/chat/completions"]) {
+      const response = await fetch(new URL(removedRoute, server.url), {
+        method: "POST",
+        headers: { Authorization: "Bearer secret", "Content-Type": "application/json" },
+        body: JSON.stringify({ baseUrl: "https://provider.example/v1", model: "m" }),
+      });
+      expect(response.status).toBe(405);
+    }
   });
 
   test("builds the browser bundle once unless development mode is requested", async () => {
@@ -191,152 +194,6 @@ describe("web server", () => {
     } finally {
       logged.mockRestore();
     }
-  });
-
-  test("tests provider settings with a minimal completion through the proxy", async () => {
-    let upstreamUrl = "";
-    let upstreamInit: RequestInit | undefined;
-    server = createAppServer({
-      port: 0,
-      development: false,
-      sessionRoot: await sessionRoot(),
-      chatFetcher: async (input, init) => {
-        upstreamUrl = String(input);
-        upstreamInit = init;
-        return Response.json({ choices: [{ message: { content: "OK" } }] });
-      },
-    });
-
-    const response = await fetch(new URL(CHAT_TEST_PATH, server.url), {
-      method: "POST",
-      headers: { Authorization: "Bearer tab-secret", "Content-Type": "application/json" },
-      body: JSON.stringify({ baseUrl: "https://provider.example/v1", model: "study-model" }),
-    });
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ choices: [{ message: { content: "OK" } }] });
-    expect(upstreamUrl).toBe("https://provider.example/v1/chat/completions");
-    expect(upstreamInit?.headers).toEqual({
-      Accept: "application/json",
-      Authorization: "Bearer tab-secret",
-      "Content-Type": "application/json",
-    });
-    expect(JSON.parse(String(upstreamInit?.body))).toEqual({
-      model: "study-model",
-      messages: [{ role: "user", content: CHAT_TEST_MESSAGE }],
-      stream: false,
-    });
-    expect(String(upstreamInit?.body)).not.toContain("tab-secret");
-
-    const missingKey = await fetch(new URL(CHAT_TEST_PATH, server.url), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ baseUrl: "https://provider.example/v1", model: "study-model" }),
-    });
-    expect(missingKey.status).toBe(401);
-  });
-
-  test("forwards model discovery and selected reasoning intensity safely", async () => {
-    let upstreamUrl = "";
-    let upstreamInit: RequestInit | undefined;
-    let upstreamCalls = 0;
-    server = createAppServer({
-      port: 0,
-      development: false,
-      sessionRoot: await sessionRoot(),
-      chatFetcher: async (input, init) => {
-        upstreamCalls += 1;
-        upstreamUrl = String(input);
-        upstreamInit = init;
-        if (upstreamUrl.endsWith("/chat/completions")) {
-          return Response.json({ choices: [{ message: { content: "OK" } }] });
-        }
-        return Response.json({
-          data: [
-            { id: "chat-model" },
-            { id: "reasoning-model", supported_parameters: ["reasoning_effort"] },
-          ],
-        });
-      },
-    });
-
-    const response = await fetch(new URL(CHAT_MODELS_PATH, server.url), {
-      method: "POST",
-      headers: { Authorization: "Bearer tab-secret", "Content-Type": "application/json" },
-      body: JSON.stringify({ baseUrl: "https://provider.example/v1" }),
-    });
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
-      data: [
-        { id: "chat-model" },
-        { id: "reasoning-model", supported_parameters: ["reasoning_effort"] },
-      ],
-    });
-    expect(upstreamUrl).toBe("https://provider.example/v1/models");
-    expect(upstreamInit?.method).toBe("GET");
-    expect(upstreamInit?.headers).toEqual({ Accept: "application/json", Authorization: "Bearer tab-secret" });
-    expect(String(upstreamInit?.body)).toBe("undefined");
-
-    const testResponse = await fetch(new URL(CHAT_TEST_PATH, server.url), {
-      method: "POST",
-      headers: { Authorization: "Bearer tab-secret", "Content-Type": "application/json" },
-      body: JSON.stringify({ baseUrl: "https://provider.example/v1", model: "reasoning-model", reasoningEffort: "high" }),
-    });
-    expect(testResponse.status).toBe(200);
-    expect(upstreamUrl).toBe("https://provider.example/v1/chat/completions");
-    expect(JSON.parse(String(upstreamInit?.body))).toEqual({
-      model: "reasoning-model",
-      messages: [{ role: "user", content: CHAT_TEST_MESSAGE }],
-      stream: false,
-      reasoning_effort: "high",
-    });
-    expect(upstreamCalls).toBe(2);
-  });
-
-  test("returns actionable proxy errors without exposing provider details", async () => {
-    server = createAppServer({
-      port: 0,
-      development: false,
-      sessionRoot: await sessionRoot(),
-      chatFetcher: async () => { throw new Error("secret provider path"); },
-    });
-
-    const missingKey = await fetch(new URL(CHAT_MODELS_PATH, server.url), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ baseUrl: "https://provider.example/v1" }),
-    });
-    expect(missingKey.status).toBe(401);
-
-    const invalidTarget = await fetch(new URL(CHAT_TEST_PATH, server.url), {
-      method: "POST",
-      headers: { Authorization: "Bearer secret", "Content-Type": "application/json" },
-      body: JSON.stringify({ baseUrl: "file:///etc/passwd", model: "m" }),
-    });
-    expect(invalidTarget.status).toBe(400);
-    expect(await invalidTarget.json()).toEqual({ error: { message: "Base URL must use HTTP or HTTPS." } });
-
-    for (const [path, body] of [
-      [CHAT_TEST_PATH, { baseUrl: "https://provider.example/v1", model: "m" }],
-      [CHAT_MODELS_PATH, { baseUrl: "https://provider.example/v1" }],
-    ] as const) {
-      const upstreamFailure = await fetch(new URL(path, server.url), {
-        method: "POST",
-        headers: { Authorization: "Bearer secret", "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      expect(upstreamFailure.status).toBe(502);
-      expect(await upstreamFailure.json()).toEqual({
-        error: { message: "Unable to reach the model provider. Check the Base URL and that the provider is running." },
-      });
-    }
-
-    // The conversation route is gone: nothing in the reader sends a prompt.
-    const removedRoute = await fetch(new URL("/api/chat/completions", server.url), {
-      method: "POST",
-      headers: { Authorization: "Bearer secret", "Content-Type": "application/json" },
-      body: JSON.stringify({ baseUrl: "https://provider.example/v1", model: "m", messages: [] }),
-    });
-    expect(removedRoute.status).toBe(405);
   });
 
   test("does not expose files outside the public directory", async () => {

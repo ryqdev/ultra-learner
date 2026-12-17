@@ -57,14 +57,11 @@ export interface PdfReaderElements {
   documentTitle: HTMLElement;
   pageInput: HTMLInputElement;
   pageCount: HTMLElement;
-  previousPage: HTMLButtonElement;
-  nextPage: HTMLButtonElement;
   zoomOut: HTMLButtonElement;
   zoomIn: HTMLButtonElement;
   zoomValue: HTMLElement;
   fitButton: HTMLButtonElement;
   progressLabel: HTMLElement;
-  progressBar: HTMLElement;
 }
 
 export interface PdfReaderCallbacks {
@@ -441,8 +438,6 @@ export class PdfReaderController {
 
   private bindEvents(): void {
     const { elements } = this;
-    elements.previousPage.addEventListener("click", () => void this.goToPage(this.state.page - 1));
-    elements.nextPage.addEventListener("click", () => void this.goToPage(this.state.page + 1));
     elements.pageInput.addEventListener("change", () => void this.goToPage(Number(elements.pageInput.value)));
     elements.pageInput.addEventListener("keydown", (event) => {
       if (event.key !== "Enter") return;
@@ -929,15 +924,12 @@ export class PdfReaderController {
   private setControlsLoading(): void {
     const { elements } = this;
     elements.pageInput.disabled = true;
-    elements.previousPage.disabled = true;
-    elements.nextPage.disabled = true;
     elements.zoomOut.disabled = true;
     elements.zoomIn.disabled = true;
     elements.fitButton.disabled = true;
     elements.pageInput.value = "1";
     elements.pageCount.textContent = "—";
     elements.progressLabel.textContent = "0% read";
-    elements.progressBar.style.width = "0%";
   }
 
   private showError(error: unknown): void {
@@ -1145,14 +1137,11 @@ export class PdfReaderController {
     elements.pageInput.disabled = false;
     elements.fitButton.disabled = false;
     elements.pageInput.value = String(this.state.page);
-    elements.previousPage.disabled = this.state.page <= 1;
-    elements.nextPage.disabled = this.state.page >= this.pageCount;
     elements.zoomOut.disabled = this.state.zoom <= MIN_ZOOM;
     elements.zoomIn.disabled = this.state.zoom >= MAX_ZOOM;
     elements.zoomValue.textContent = zoomLabel(this.state.zoom);
     const progress = readingProgress(this.state.page, this.pageCount);
     elements.progressLabel.textContent = `${progress}% read`;
-    elements.progressBar.style.width = `${progress}%`;
     this.updateActiveThumbnail();
   }
 
