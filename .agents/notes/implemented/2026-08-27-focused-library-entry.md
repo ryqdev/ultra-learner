@@ -8,7 +8,7 @@ The workspace sidebar duplicated the PDF entry point with an `Open PDF` action, 
 
 ## Decision
 
-The sidebar now keeps only conversation and library navigation; PDF selection remains available from the focused home upload card. The home screen uses a centered single-column layout around the drag-and-drop/file-picker card and removes the decorative illustration, supporting marketing copy, sample guide entry, and status footers. The upload card remains the source of the file constraints and local-storage path. The reader's original `New PDF` shortcut was later removed by the [reader AI entry-point consolidation](2026-08-27-reader-ai-entry-point.md), leaving the Library as the single file-entry surface.
+The sidebar now keeps only conversation and library navigation; PDF selection remains available from the focused home upload card. The home screen uses a centered single-column layout around the drag-and-drop/file-picker card and removes the decorative illustration, supporting marketing copy, sample guide entry, and status footers. The upload card remains the source of the file constraints and local-storage path. The reader's original `New PDF` shortcut was later removed by the [reader AI entry-point consolidation](2026-08-27-reader-ai-entry-point.md), leaving the Library as the single file-entry surface. The later [simplified reader interface](2026-12-17-simplified-reader-interface.md) decision also removes the sidebar's Library button and the home headline, leaving the sidebar with Recents alone.
 
 ## Alternatives considered
 

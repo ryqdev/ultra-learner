@@ -1,14 +1,14 @@
 # Ultra Learner
 
-Ultra Learner is a calm, local-first PDF reader built with Bun and TypeScript. It gives a learner a focused place to open a document, browse page thumbnails, move between pages, and adjust the reading scale. Uploaded PDFs are retained by the local Bun process in `~/.ultra-learner`, or the directory given with `--data-dir`, so they can be reopened from the reading history. A right-hand AI Guide stores reusable OpenAI-compatible model settings for future learning features.
+Ultra Learner is a calm, local-first PDF reader built with Bun and TypeScript. It gives a learner a focused place to open a document, browse page thumbnails, move between pages, and adjust the reading scale. Uploaded PDFs are retained by the local Bun process in `~/.ultra-learner`, or the directory given with `--data-dir`, so they can be reopened from the reading history.
 
 This is the first product prototype.
 
 ![Ultra Learner reading a PDF, with page thumbnails on the left and the page toolbar above the document](docs/screenshots/reader.png)
 
-| Library and Recents | Dark reading theme | AI Guide model setup |
-| --- | --- | --- |
-| ![Library view with the PDF drop zone and three saved sessions under Recents](docs/screenshots/library.png) | ![Reader in the dark theme with the page thumbnails open](docs/screenshots/reader-dark.png) | ![Reader with the AI Guide model configuration panel open on the right](docs/screenshots/ai-guide.png) |
+| Library and Recents | Dark reading theme |
+| --- | --- |
+| ![Library view with the PDF drop zone and three saved sessions under Recents](docs/screenshots/library.png) | ![Reader in the dark theme with the page thumbnails open](docs/screenshots/reader-dark.png) |
 
 ## Try it
 
@@ -62,11 +62,10 @@ limits, a systemd unit, backups, and what changes for a self-hosted reader.
 - Drag-and-drop and file-picker entry points for PDFs up to 100 MB.
 - A workspace sidebar with a local reading history: each uploaded PDF becomes a session in `~/.ultra-learner/sessions` and can be reopened or explicitly deleted from the persistent Recents list. Opening a PDF that is already stored under the same name reuses its session instead of saving another copy, and a reopened session returns to the page where it was left.
 - Browser-owned PDF parsing and rendering; the Bun server only receives uploaded bytes to persist them on the same device, streaming them to disk and making a session visible only once it is complete.
-- On-demand page thumbnails, previous/next controls, direct page entry with a visible page count, and continuous vertical scrolling. Pages are rendered around the reading position and released when they move away. The application binds no Vim keys, so browser extensions such as Vimium can own PDF scrolling and use their link hints for the controls.
+- On-demand page thumbnails, direct page entry with a visible page count, and continuous vertical scrolling. Pages are rendered around the reading position and released when they move away. The application binds no Vim keys, so browser extensions such as Vimium can own PDF scrolling and use their link hints for the controls.
 - Native text selection and copying for PDFs that contain a text layer; scanned/image-only pages continue to render through the canvas.
 - Clickable PDF links and form controls, including table-of-contents destinations, cross-page navigation, external URLs, and embedded attachments.
 - Zoom controls that keep the current reading position, fit-to-page behavior, responsive layouts, and a dark reading theme that follows the system setting until one is chosen, is remembered across visits, and can be switched while reading.
-- A model-configuration-only AI Guide with common hosted/local presets, API-key visibility control, model discovery, reasoning-level selection, connection testing, and profiles that take an optional name and otherwise follow their model. Profiles are stored in this browser's origin-local storage and can be reused across PDF sessions on the same device. The reader does not currently expose a prompt or send PDF content to a model.
 - Friendly loading, invalid-file, empty-file, and rendering error states.
 
 ## Commands
@@ -93,8 +92,8 @@ public/             HTML and visual styles.
 src/index.ts        Application entry point.
 src/server.ts       Bun HTTP server, session API, and browser bundle endpoint.
 src/session-store.ts Local PDF session persistence.
-src/web/            Reader, history, and model-configuration UI.
-src/lib/            Deterministic file, session, reader, model-request, provider-profile, and theme helpers.
+src/web/            Reader and history UI.
+src/lib/            Deterministic file, session, reader, layout, and theme helpers.
 test/               Behavior and HTTP boundary tests.
 docs/               Stable architecture and self-hosting guidance, plus README screenshots.
 .agents/            Project decisions and reusable agent workflows.

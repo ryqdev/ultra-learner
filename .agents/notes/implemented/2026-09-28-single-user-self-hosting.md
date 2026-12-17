@@ -18,6 +18,8 @@ Self-hosting is supported for a single user, and the reader's security model doe
 - The bundle built once per process already shipped with the [serving contract](2026-11-26-server-request-and-serving-contract.md), so self-hosting only documents it. The systemd example still sets `NODE_ENV=production` to state the intent.
 - The guide excludes gateways that use HTTP Basic authentication. The reader sends model API keys as `Authorization: Bearer …`, and on those requests that header replaces the browser's Basic credentials, so such a gateway refuses model discovery and the connection test.
 
+The later [simplified reader interface](2026-12-17-simplified-reader-interface.md) decision removes the model routes, so the reader no longer forwards requests from the server or sends API keys, and the Basic-authentication exclusion and the provider timeout no longer apply to gateways.
+
 ## Alternatives considered
 
 **Authentication inside the reader.** A password or token would need a login screen, credential storage, session cookies, and CSRF handling, which starts an account system. Gateways already offer single sign-on, multi-factor authentication, and device identity, and the local default would have to carry code it never uses.

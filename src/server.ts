@@ -1,17 +1,6 @@
 import { statSync } from "node:fs";
 import path, { dirname, extname, join } from "node:path";
 
-import {
-  CHAT_MODELS_PATH,
-  CHAT_TEST_MESSAGE,
-  CHAT_TEST_PATH,
-  chatCompletionsUrl,
-  chatModelsUrl,
-  MAXIMUM_CHAT_REQUEST_SIZE,
-  parseChatModelsPayload,
-  parseChatTestPayload,
-  type ChatFetcher,
-} from "./lib/chat.ts";
 import { MAXIMUM_PDF_FILE_SIZE } from "./lib/files.ts";
 import { parseSessionProgress } from "./lib/sessions.ts";
 import {
@@ -30,7 +19,6 @@ export interface AppServerOptions {
   root?: string;
   sessionStore?: SessionStore;
   sessionRoot?: SessionStoreOptions["root"];
-  chatFetcher?: ChatFetcher;
 }
 
 const contentTypes: Record<string, string> = {
@@ -50,9 +38,7 @@ const contentTypes: Record<string, string> = {
 
 class PayloadTooLargeError extends Error {}
 
-const MAXIMUM_CHAT_RESPONSE_SIZE = 2 * 1024 * 1024;
-const MAXIMUM_CHAT_MODELS_RESPONSE_SIZE = 8 * 1024 * 1024;
-const CHAT_PROVIDER_TIMEOUT_MS = 60_000;
+const MAXIMUM_JSON_REQUEST_SIZE = 1_000_000;
 
 async function readBodyBytes(body: ReadableStream<Uint8Array> | null, maximumSize: number): Promise<Uint8Array> {
   if (!body) return new Uint8Array();
@@ -102,124 +88,23 @@ function methodNotAllowed(allow: string): Response {
   return new Response("Method not allowed", { status: 405, headers: { Allow: allow } });
 }
 
-function bearerToken(request: Request): string | undefined {
-  const value = request.headers.get("authorization")?.trim();
-  const match = value?.match(/^Bearer\s+(\S+)$/i);
-  return match?.[1] ? `Bearer ${match[1]}` : undefined;
-}
-
 /** Read and validate a bounded JSON body, or produce the error response that explains why not. */
 async function readJsonPayload<T>(
   request: Request,
   description: string,
   parse: (value: unknown) => T,
 ): Promise<T | Response> {
-  if (hasOversizedContentLength(request.headers, MAXIMUM_CHAT_REQUEST_SIZE)) {
+  if (hasOversizedContentLength(request.headers, MAXIMUM_JSON_REQUEST_SIZE)) {
     return jsonError(`The ${description} is too large.`, 413);
   }
   try {
-    const bytes = await readBodyBytes(request.body, MAXIMUM_CHAT_REQUEST_SIZE);
+    const bytes = await readBodyBytes(request.body, MAXIMUM_JSON_REQUEST_SIZE);
     return parse(JSON.parse(new TextDecoder().decode(bytes)));
   } catch (error) {
     if (error instanceof PayloadTooLargeError) return jsonError(`The ${description} is too large.`, 413);
     if (error instanceof Error) return jsonError(error.message, 400);
     return jsonError(`Unable to read the ${description}.`, 400);
   }
-}
-
-interface ProviderRequest {
-  url: string;
-  authorization: string;
-  /** A JSON body makes this a POST; without one the provider receives a GET. */
-  body?: unknown;
-  maximumResponseSize: number;
-  tooLargeMessage: string;
-}
-
-/** Relay one bounded, time-limited request to the model provider and pass its answer through. */
-async function forwardToProvider(fetcher: ChatFetcher, request: ProviderRequest): Promise<Response> {
-  const timedOut = (): Response =>
-    jsonError("The model provider timed out. Check the provider and try again.", 504);
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), CHAT_PROVIDER_TIMEOUT_MS);
-  try {
-    let response: Response;
-    try {
-      response = await fetcher(request.url, request.body === undefined
-        ? {
-          method: "GET",
-          headers: { Accept: "application/json", Authorization: request.authorization },
-          signal: controller.signal,
-        }
-        : {
-          method: "POST",
-          headers: {
-            Accept: "application/json",
-            Authorization: request.authorization,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(request.body),
-          signal: controller.signal,
-        });
-    } catch {
-      if (controller.signal.aborted) return timedOut();
-      return jsonError("Unable to reach the model provider. Check the Base URL and that the provider is running.", 502);
-    }
-
-    try {
-      if (hasOversizedContentLength(response.headers, request.maximumResponseSize)) {
-        await response.body?.cancel();
-        return jsonError(request.tooLargeMessage, 502);
-      }
-      const body = new TextDecoder().decode(await readBodyBytes(response.body, request.maximumResponseSize));
-      return new Response(body, {
-        status: response.status,
-        headers: {
-          "Cache-Control": "no-store",
-          "Content-Type": response.headers.get("content-type") ?? "application/json; charset=utf-8",
-          "X-Content-Type-Options": "nosniff",
-        },
-      });
-    } catch (error) {
-      if (controller.signal.aborted) return timedOut();
-      if (error instanceof PayloadTooLargeError) return jsonError(request.tooLargeMessage, 502);
-      return jsonError("Unable to read the model provider response.", 502);
-    }
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-async function testChatProvider(request: Request, fetcher: ChatFetcher): Promise<Response> {
-  const authorization = bearerToken(request);
-  if (!authorization) return jsonError("An API key is required.", 401);
-  const payload = await readJsonPayload(request, "chat test request", parseChatTestPayload);
-  if (payload instanceof Response) return payload;
-  return forwardToProvider(fetcher, {
-    url: chatCompletionsUrl(payload.baseUrl),
-    authorization,
-    body: {
-      model: payload.model,
-      messages: [{ role: "user", content: CHAT_TEST_MESSAGE }],
-      stream: false,
-      ...(payload.reasoningEffort ? { reasoning_effort: payload.reasoningEffort } : {}),
-    },
-    maximumResponseSize: MAXIMUM_CHAT_RESPONSE_SIZE,
-    tooLargeMessage: "The model response is too large.",
-  });
-}
-
-async function listChatModels(request: Request, fetcher: ChatFetcher): Promise<Response> {
-  const authorization = bearerToken(request);
-  if (!authorization) return jsonError("An API key is required.", 401);
-  const payload = await readJsonPayload(request, "model list request", parseChatModelsPayload);
-  if (payload instanceof Response) return payload;
-  return forwardToProvider(fetcher, {
-    url: chatModelsUrl(payload.baseUrl),
-    authorization,
-    maximumResponseSize: MAXIMUM_CHAT_MODELS_RESPONSE_SIZE,
-    tooLargeMessage: "The model list response is too large.",
-  });
 }
 
 type PathApi = Pick<typeof path, "isAbsolute" | "normalize" | "relative" | "resolve" | "sep">;
@@ -297,7 +182,6 @@ export function createAppServer(options: AppServerOptions = {}): Bun.Server<unde
   // Dependencies may be hoisted outside this package after installation.
   const pdfRoot = dirname(Bun.resolveSync("pdfjs-dist/package.json", import.meta.dir));
   const sessionStore = options.sessionStore ?? new SessionStore({ root: options.sessionRoot });
-  const chatFetcher = options.chatFetcher ?? fetch;
   const allowedHosts = allowedHostnames(options);
   // An installed reader has no NODE_ENV, so development behavior has to be asked for.
   const development = options.development ?? Bun.env.NODE_ENV === "development";
@@ -347,16 +231,6 @@ export function createAppServer(options: AppServerOptions = {}): Bun.Server<unde
       if (url.pathname === "/health") {
         if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed("GET, HEAD");
         return Response.json({ status: "ok" });
-      }
-
-      if (url.pathname === CHAT_TEST_PATH) {
-        if (request.method !== "POST") return methodNotAllowed("POST");
-        return testChatProvider(request, chatFetcher);
-      }
-
-      if (url.pathname === CHAT_MODELS_PATH) {
-        if (request.method !== "POST") return methodNotAllowed("POST");
-        return listChatModels(request, chatFetcher);
       }
 
       if (url.pathname === "/api/sessions") {

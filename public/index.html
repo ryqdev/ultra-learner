@@ -41,28 +41,12 @@
               <strong>Ultra Learner</strong>
             </span>
           </a>
-          <button class="app-sidebar-collapse" id="app-sidebar-collapse" type="button" aria-label="Collapse navigation" aria-expanded="true" title="Collapse navigation">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4.5 12.5 10 7 15.5M12.5 4.5 18 10l-5.5 5.5" /></svg>
-          </button>
         </div>
 
         <div class="app-sidebar-body">
-          <nav class="app-sidebar-nav" aria-label="Library navigation">
-            <button class="sidebar-nav-item is-active" id="sidebar-library" type="button" aria-label="Open library" aria-current="page">
-              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 4.5h3.2c1.1 0 2 .9 2 2v9h-3.2c-1.1 0-2-.9-2-2v-9Z"/><path d="M10 6.5c0-1.1.9-2 2-2h3.5v9c0 1.1-.9 2-2 2H10m0-9v9" /></svg>
-              <span>Library</span>
-            </button>
-          </nav>
-
           <section class="app-sidebar-history" aria-labelledby="history-title">
             <div class="app-sidebar-history-heading">
               <h2 id="history-title">Recents</h2>
-              <div class="app-sidebar-history-tools">
-                <span id="history-count" hidden></span>
-                <button class="sidebar-refresh" id="sidebar-refresh" type="button" aria-label="Refresh recent sessions" title="Refresh recent sessions">
-                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 7.5A6.5 6.5 0 1 0 17 12"/><path d="M16 3.5v4h-4" /></svg>
-                </button>
-              </div>
             </div>
             <p class="history-status" id="history-status" role="status">Loading previous sessions…</p>
             <div class="history-list" id="history-list" aria-live="polite"></div>
@@ -78,9 +62,6 @@
           <button class="mobile-sidebar-toggle" id="app-sidebar-toggle" type="button" aria-label="Open workspace navigation" aria-expanded="false" title="Open workspace navigation">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 5.5h13m-13 4.5h13m-13 4.5h13" /></svg>
           </button>
-          <div class="topbar-context" aria-live="polite">
-            <strong id="topbar-title"></strong>
-          </div>
         </div>
 
         <div class="topbar-actions">
@@ -94,7 +75,7 @@
       <main>
         <section class="welcome-view" id="welcome-view" aria-labelledby="welcome-title">
           <div class="welcome-copy">
-            <h1 id="welcome-title">Make every page<br /><em>count.</em></h1>
+            <h1 class="sr-only" id="welcome-title">Open a PDF</h1>
 
             <div class="upload-card" id="drop-zone">
               <input id="file-input" type="file" accept="application/pdf,.pdf" hidden />
@@ -114,7 +95,7 @@
 
         </section>
 
-        <section class="reader-view chat-collapsed" id="reader-view" aria-label="PDF reader" hidden>
+        <section class="reader-view" id="reader-view" aria-label="PDF reader" hidden>
           <aside class="reader-sidebar" id="reader-sidebar">
             <div class="sidebar-heading">
               <span>Pages</span>
@@ -141,19 +122,12 @@
 
                 <div class="toolbar-center">
                   <div class="toolbar-group page-controls">
-                    <button class="tool-button" id="previous-page" type="button" aria-label="Previous page" title="Previous page">
-                      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12.5 4.5-5 5.5 5 5.5"/></svg>
-                    </button>
                     <label class="page-input-wrap">
                       <span class="sr-only">Current page number</span>
                       <input id="page-input" type="number" inputmode="numeric" min="1" value="1" aria-label="Current page number" title="Jump to page" />
                     </label>
                     <span class="page-total">/ <strong id="page-count">1</strong></span>
-                    <button class="tool-button" id="next-page" type="button" aria-label="Next page" title="Next page">
-                      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7.5 4.5 5 5.5-5 5.5"/></svg>
-                    </button>
                   </div>
-                  <div class="toolbar-divider"></div>
                   <div class="toolbar-group zoom-controls">
                     <button class="tool-button" id="zoom-out" type="button" aria-label="Zoom out" title="Zoom out">
                       <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12"/></svg>
@@ -173,16 +147,10 @@
                     <svg class="theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 13.2A8.5 8.5 0 1 1 10.8 3.5a7 7 0 0 0 9.7 9.7Z"/></svg>
                     <svg class="theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
                   </button>
-                  <button class="ai-panel-trigger" id="chat-toggle" type="button" aria-label="Open AI guide" aria-controls="chat-panel" aria-expanded="false" title="Open AI guide">
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.8c.5 3.9 2.5 5.9 6.4 6.4-3.9.5-5.9 2.5-6.4 6.4-.5-3.9-2.5-5.9-6.4-6.4 3.9-.5 5.9-2.5 6.4-6.4Z"/></svg>
-                  </button>
                 </div>
 
                 <div class="sr-only" aria-live="polite">
-                  <div class="reading-progress" aria-label="Reading progress">
-                    <span id="progress-label">0% read</span>
-                    <i><b id="progress-bar"></b></i>
-                  </div>
+                  <span id="progress-label">0% read</span>
                 </div>
               </div>
 
@@ -203,101 +171,6 @@
             </div>
           </div>
 
-          <aside class="chat-panel is-collapsed" id="chat-panel" aria-label="AI model configuration">
-            <div
-              class="chat-resize-handle"
-              id="chat-resize-handle"
-              role="separator"
-              tabindex="0"
-              aria-label="Resize AI model configuration"
-              aria-controls="reader-main chat-panel"
-              aria-orientation="vertical"
-              title="Drag to resize AI model configuration"
-            ></div>
-            <div class="chat-config-area">
-              <div class="chat-panel-controls">
-                <div class="chat-config-heading">
-                  <span class="chat-status-dot" id="chat-status-dot" aria-hidden="true"></span>
-                  <span class="chat-config-heading-copy">
-                    <strong>Model configuration</strong>
-                    <span id="chat-config-summary">Set up a model</span>
-                  </span>
-                </div>
-                <button class="chat-collapse" id="chat-collapse" type="button" aria-label="Close AI guide" title="Close AI guide">
-                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 6 8 8m0-8-8 8"/></svg>
-                </button>
-              </div>
-              <form class="chat-config-form" id="chat-config-form">
-                <section class="chat-config-section">
-                  <label for="chat-profile-select">Saved setup</label>
-                  <div class="chat-profile-row">
-                    <select id="chat-profile-select" aria-label="Select a saved model">
-                      <option value="" data-placeholder="true">New model…</option>
-                    </select>
-                    <button class="chat-new-model-button" id="chat-new-model" type="button">New</button>
-                    <button class="chat-delete-button" id="chat-delete-button" type="button" aria-label="Remove selected model" disabled>Remove</button>
-                  </div>
-                  <label for="chat-profile-name">Name</label>
-                  <input id="chat-profile-name" type="text" maxlength="80" autocomplete="off" spellcheck="false" placeholder="Uses the model name" />
-                </section>
-
-                <section class="chat-config-section">
-                  <label for="chat-provider-preset">Provider</label>
-                  <select id="chat-provider-preset">
-                    <option value="custom">Custom / OpenAI-compatible</option>
-                    <option value="openai">OpenAI</option>
-                    <option value="openrouter">OpenRouter</option>
-                    <option value="groq">Groq</option>
-                    <option value="together">Together AI</option>
-                    <option value="ollama">Ollama · local</option>
-                    <option value="lmstudio">LM Studio · local</option>
-                  </select>
-                </section>
-
-                <section class="chat-config-section">
-                  <label for="chat-base-url">Base URL</label>
-                  <input id="chat-base-url" type="url" spellcheck="false" placeholder="https://api.openai.com/v1" aria-required="true" />
-                  <label for="chat-api-key">API key</label>
-                  <div class="chat-secret-input">
-                    <input id="chat-api-key" type="password" autocomplete="off" placeholder="sk-… or local-key" aria-required="true" />
-                    <button id="chat-api-key-toggle" type="button" aria-label="Show API key" title="Show API key">
-                      <svg class="chat-eye-open" viewBox="0 0 20 20" aria-hidden="true"><path d="M2.8 10s2.5-4.2 7.2-4.2 7.2 4.2 7.2 4.2-2.5 4.2-7.2 4.2S2.8 10 2.8 10Z"/><circle cx="10" cy="10" r="1.8"/></svg>
-                      <svg class="chat-eye-closed" viewBox="0 0 20 20" aria-hidden="true"><path d="m3.5 3.5 13 13M8.3 5.9A7.7 7.7 0 0 1 10 5.8c4.7 0 7.2 4.2 7.2 4.2a13 13 0 0 1-2.1 2.6M5.2 7.1C3.7 8.1 2.8 10 2.8 10s2.5 4.2 7.2 4.2c.8 0 1.5-.1 2.2-.3"/></svg>
-                    </button>
-                  </div>
-                </section>
-
-                <section class="chat-config-section">
-                  <button class="chat-fetch-models-button" id="chat-fetch-models" type="button">
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 7.5A6.5 6.5 0 1 0 17 12"/><path d="M16 3.5v4h-4" /></svg>
-                    <span id="chat-fetch-models-label">Fetch models</span>
-                  </button>
-                  <label for="chat-model">Model</label>
-                  <select id="chat-model" data-model-select="true" aria-describedby="chat-model-help" required disabled>
-                    <option value="" data-placeholder="true">Fetch models to choose one…</option>
-                  </select>
-                  <p class="chat-field-help" id="chat-model-help" role="status" aria-live="polite">Enter your credentials, then fetch the available models.</p>
-                  <label for="chat-reasoning-effort">Reasoning intensity</label>
-                  <select id="chat-reasoning-effort" aria-describedby="chat-reasoning-help" disabled>
-                    <option value="">Default (provider controlled)</option>
-                  </select>
-                  <p class="chat-field-help" id="chat-reasoning-help">The available levels are read from the selected model.</p>
-                </section>
-
-                <div class="chat-config-actions">
-                  <button class="chat-test-button" id="chat-test-button" type="button">
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg>
-                    <span id="chat-test-label">Test connection</span>
-                  </button>
-                  <button class="chat-save-button" type="submit">
-                    Save &amp; use model
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 10 3 3 7-7"/></svg>
-                  </button>
-                </div>
-                <p class="chat-config-status" id="chat-config-status" role="status"></p>
-              </form>
-            </div>
-          </aside>
         </section>
       </main>
 
