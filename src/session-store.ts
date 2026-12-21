@@ -4,6 +4,7 @@ import { access, lstat, mkdir, open, readFile, readdir, rename, rm, writeFile } 
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { MAXIMUM_COVER_SIZE, hasPngSignature } from "./lib/covers.ts";
 import { MAXIMUM_PDF_FILE_SIZE } from "./lib/files.ts";
 import {
   SESSION_STORAGE_VERSION,
@@ -25,6 +26,8 @@ const PDF_FILENAME = "document.pdf";
 // Kept beside the metadata rather than in it, so the record of the upload itself never changes.
 const PROGRESS_FILENAME = "progress.json";
 const PROGRESS_VERSION = 1;
+// Drawn by the browser from the document's first page; the server cannot render PDFs itself.
+const COVER_FILENAME = "cover.png";
 // The leading dot keeps an upload in progress from ever reading as a session ID.
 const INCOMING_PREFIX = ".incoming-";
 const PDF_HEADER_WINDOW = 1_024;
@@ -81,6 +84,16 @@ async function pathExists(path: string): Promise<boolean> {
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return false;
     throw error;
+  }
+}
+
+/** A missing, linked, or unreadable entry is not a stored file. */
+async function isRegularFile(path: string): Promise<boolean> {
+  try {
+    const file = await lstat(path);
+    return file.isFile() && !file.isSymbolicLink();
+  } catch {
+    return false;
   }
 }
 
@@ -214,8 +227,31 @@ export class SessionStore {
   }
 
   /**
+   * Keep an image of a session's first page, replacing any earlier one. The
+   * document never changes, so neither does the cover beyond being redrawn.
+   */
+  public async saveCover(id: string, image: Uint8Array): Promise<void> {
+    if (image.byteLength > MAXIMUM_COVER_SIZE) throw new TypeError("The cover image is too large.");
+    if (!hasPngSignature(image)) throw new TypeError("The cover image must be a PNG.");
+    if (!isSessionId(id)) throw new SessionNotFoundError();
+
+    await this.inSessionOrder(id, async () => {
+      await this.getSessionDocument(id);
+      await this.replaceFile(this.sessionDirectory(id), COVER_FILENAME, image);
+    });
+  }
+
+  /** The path of a session's stored cover. */
+  public async getSessionCover(id: string): Promise<string> {
+    await this.getSessionDocument(id);
+    const path = join(this.sessionDirectory(id), COVER_FILENAME);
+    if (!await isRegularFile(path)) throw new SessionNotFoundError();
+    return path;
+  }
+
+  /**
    * Run a change to one session's directory after every earlier change to it
-   * has finished, so a position write and a delete never work on it at once.
+   * has finished, so a position or cover write and a delete never work on it at once.
    */
   private async inSessionOrder<T>(id: string, change: () => Promise<T>): Promise<T> {
     const queued = (this.sessionChanges.get(id) ?? Promise.resolve()).catch(() => undefined).then(change);
@@ -240,18 +276,25 @@ export class SessionStore {
     }
 
     await this.getSessionDocument(id);
-    const directory = this.sessionDirectory(id);
-    // Write beside the target and rename, so a reader never sees a half-written position.
-    const draft = join(directory, `${PROGRESS_FILENAME}.${crypto.randomUUID()}.tmp`);
+    await this.replaceFile(
+      this.sessionDirectory(id),
+      PROGRESS_FILENAME,
+      `${JSON.stringify({ version: PROGRESS_VERSION, page })}\n`,
+    );
+    if (order) this.appliedProgress.set(id, { ...order, appliedAt: now });
+  }
+
+  /** Write beside the target and rename, so a reader never sees a half-written file. */
+  private async replaceFile(directory: string, filename: string, contents: string | Uint8Array): Promise<void> {
+    const draft = join(directory, `${filename}.${crypto.randomUUID()}.tmp`);
     try {
-      await writeFile(draft, `${JSON.stringify({ version: PROGRESS_VERSION, page })}\n`, { flag: "wx", mode: 0o600 });
-      await rename(draft, join(directory, PROGRESS_FILENAME));
+      await writeFile(draft, contents, { flag: "wx", mode: 0o600 });
+      await rename(draft, join(directory, filename));
     } catch (error) {
       await rm(draft, { force: true });
       if (error instanceof Error && "code" in error && error.code === "ENOENT") throw new SessionNotFoundError();
       throw error;
     }
-    if (order) this.appliedProgress.set(id, { ...order, appliedAt: now });
   }
 
   public async deleteSession(id: string): Promise<void> {
@@ -367,8 +410,8 @@ export class SessionStore {
   /**
    * Remove what an interrupted write left behind: stale incoming directories,
    * session directories that hold at most a document and no metadata (the
-   * state earlier versions could be killed in), and position drafts that were
-   * never renamed into place. Anything else is left untouched.
+   * state earlier versions could be killed in), and position or cover drafts
+   * that were never renamed into place. Anything else is left untouched.
    */
   private async removeIncompleteEntries(): Promise<void> {
     // Read the clock only when something needs judging, so an ordinary start does not consume it.
@@ -382,9 +425,11 @@ export class SessionStore {
           if (!isSessionId(entry.name)) return;
           const contents = await readdir(directory);
           if (contents.some((name) => name !== PDF_FILENAME)) {
-            // A kept session: only a position draft whose write never finished is removed from it.
+            // A kept session: only a draft whose write never finished is removed from it.
             for (const name of contents) {
-              if (!name.startsWith(`${PROGRESS_FILENAME}.`) || !name.endsWith(".tmp")) continue;
+              const isDraft = [PROGRESS_FILENAME, COVER_FILENAME]
+                .some((filename) => name.startsWith(`${filename}.`) && name.endsWith(".tmp"));
+              if (!isDraft) continue;
               now ??= this.clock().getTime();
               const draft = join(directory, name);
               if (now - (await lstat(draft)).mtimeMs >= INCOMPLETE_ENTRY_GRACE_MS) await rm(draft, { force: true });
@@ -413,7 +458,8 @@ export class SessionStore {
     const metadata: unknown = JSON.parse(await readFile(metadataPath, "utf8"));
     if (!isSessionMetadata(metadata) || metadata.id !== id) throw new SessionNotFoundError();
     const lastPage = await this.readProgress(directory);
-    return { ...toSessionSummary(metadata), ...(lastPage ? { lastPage } : {}) };
+    const hasCover = await isRegularFile(join(directory, COVER_FILENAME));
+    return { ...toSessionSummary(metadata), ...(lastPage ? { lastPage } : {}), ...(hasCover ? { hasCover } : {}) };
   }
 
   /** A missing or unreadable position only means the document opens at its first page. */

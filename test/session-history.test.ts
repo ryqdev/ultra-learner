@@ -6,7 +6,10 @@ import {
   listSessions,
   loadSessionPdf,
   saveSession,
+  saveSessionCover,
   saveSessionProgress,
+  sessionCoverUrl,
+  sessionDocumentUrl,
   sessionMeta,
 } from "../src/web/session-history.ts";
 import type { SessionFetch } from "../src/web/session-history.ts";
@@ -89,6 +92,30 @@ describe("browser session transport", () => {
     });
     expect(await listSessions(listed as SessionFetch))
       .toEqual([{ ...session, lastPage: 14 }, { ...session, id: "session-02" }]);
+  });
+
+  test("stores a drawn cover and names where a session's files are served", async () => {
+    const image = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" });
+    let request: Request | undefined;
+    await saveSessionCover(session, image, async (input, init) => {
+      const target = typeof input === "string" && input.startsWith("/") ? `http://local.test${input}` : input;
+      request = new Request(target, init);
+      return new Response(null, { status: 204 });
+    });
+    expect(request?.method).toBe("PUT");
+    expect(new URL(request!.url).pathname).toBe(`/api/sessions/${session.id}/cover`);
+    expect(request?.headers.get("content-type")).toBe("image/png");
+    expect(new Uint8Array(await request!.arrayBuffer())).toEqual(new Uint8Array([0x89, 0x50, 0x4e, 0x47]));
+
+    await expect(saveSessionCover(session, image, async () => new Response("Not found", { status: 404 })))
+      .rejects.toThrow("no longer available");
+    await expect(saveSessionCover(session, image, async () =>
+      Response.json({ error: { message: "The cover image must be a PNG." } }, { status: 400 })))
+      .rejects.toThrow("must be a PNG");
+
+    const odd = { ...session, id: "session 01/#" };
+    expect(sessionCoverUrl(odd)).toBe("/api/sessions/session%2001%2F%23/cover");
+    expect(sessionDocumentUrl(odd)).toBe("/api/sessions/session%2001%2F%23/document");
   });
 
   test("formats local session metadata for the history list", () => {

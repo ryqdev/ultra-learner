@@ -56,11 +56,19 @@ export async function saveSession(
   return session;
 }
 
+export function sessionDocumentUrl(session: SessionSummary): string {
+  return `/api/sessions/${encodeURIComponent(session.id)}/document`;
+}
+
+export function sessionCoverUrl(session: SessionSummary): string {
+  return `/api/sessions/${encodeURIComponent(session.id)}/cover`;
+}
+
 export async function loadSessionPdf(
   session: SessionSummary,
   fetcher: SessionFetch = fetch,
 ): Promise<Uint8Array> {
-  const response = await fetcher(`/api/sessions/${encodeURIComponent(session.id)}/document`);
+  const response = await fetcher(sessionDocumentUrl(session));
   if (!response.ok) throw new Error(response.status === 404
     ? "That PDF session is no longer available."
     : "Unable to open this PDF session.");
@@ -100,6 +108,23 @@ export async function saveSessionProgress(
   throw responseError(await responseJson(response), response.status === 404
     ? "That PDF session is no longer available."
     : "Unable to save your reading position.");
+}
+
+/** Store the PNG drawn from a session's first page. */
+export async function saveSessionCover(
+  session: SessionSummary,
+  image: Blob,
+  fetcher: SessionFetch = fetch,
+): Promise<void> {
+  const response = await fetcher(sessionCoverUrl(session), {
+    method: "PUT",
+    headers: { "Content-Type": "image/png" },
+    body: image,
+  });
+  if (response.ok) return;
+  throw responseError(await responseJson(response), response.status === 404
+    ? "That PDF session is no longer available."
+    : "Unable to save this PDF's cover.");
 }
 
 export function formatSessionDate(value: string, locale?: string): string {

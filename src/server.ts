@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import path, { dirname, extname, join } from "node:path";
 
+import { MAXIMUM_COVER_SIZE } from "./lib/covers.ts";
 import { MAXIMUM_PDF_FILE_SIZE } from "./lib/files.ts";
 import { parseSessionProgress } from "./lib/sessions.ts";
 import {
@@ -279,8 +280,11 @@ export function createAppServer(options: AppServerOptions = {}): Bun.Server<unde
         if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed("GET, HEAD");
         try {
           const document = await sessionStore.getSessionDocument(decodeURIComponent(sessionDocumentMatch[1] ?? ""));
+          // Bun answers a Range request for a file with its part. Saying so lets PDF.js
+          // read a cover's first page without downloading the whole document.
           return new Response(Bun.file(document.path), {
             headers: {
+              "Accept-Ranges": "bytes",
               "Cache-Control": "no-store",
               "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(document.summary.filename)}`,
               "Content-Type": "application/pdf",
@@ -312,6 +316,46 @@ export function createAppServer(options: AppServerOptions = {}): Bun.Server<unde
           console.error(error);
           return jsonError("Unable to save the reading position.", 500);
         }
+      }
+
+      const sessionCoverMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)\/cover$/);
+      if (sessionCoverMatch) {
+        if (request.method === "GET" || request.method === "HEAD") {
+          try {
+            const cover = await sessionStore.getSessionCover(decodeURIComponent(sessionCoverMatch[1] ?? ""));
+            return new Response(Bun.file(cover), {
+              headers: {
+                "Cache-Control": "no-store",
+                "Content-Type": "image/png",
+                "X-Content-Type-Options": "nosniff",
+              },
+            });
+          } catch (error) {
+            if (error instanceof SessionNotFoundError || error instanceof URIError) {
+              return new Response("Not found", { status: 404 });
+            }
+            throw error;
+          }
+        }
+        if (request.method === "PUT") {
+          if (hasOversizedContentLength(request.headers, MAXIMUM_COVER_SIZE)) {
+            return jsonError("The cover image is too large.", 413);
+          }
+          try {
+            const image = await readBodyBytes(request.body, MAXIMUM_COVER_SIZE);
+            await sessionStore.saveCover(decodeURIComponent(sessionCoverMatch[1] ?? ""), image);
+            return new Response(null, { status: 204 });
+          } catch (error) {
+            if (error instanceof PayloadTooLargeError) return jsonError("The cover image is too large.", 413);
+            if (error instanceof SessionNotFoundError || error instanceof URIError) {
+              return new Response("Not found", { status: 404 });
+            }
+            if (error instanceof TypeError) return jsonError(error.message, 400);
+            console.error(error);
+            return jsonError("Unable to save the cover image.", 500);
+          }
+        }
+        return methodNotAllowed("GET, HEAD, PUT");
       }
 
       const sessionMatch = url.pathname.match(/^\/api\/sessions\/([^/]+)$/);

@@ -108,6 +108,11 @@ describe("web server", () => {
     expect(libraryButton.replace(/<[^>]*>/g, "").trim()).toBe("Library");
     // The Pages toggle reports the rail it opens, which starts closed until a document is shown.
     expect(page).toMatch(/id="sidebar-toggle"[^>]*aria-controls="reader-sidebar"[^>]*aria-expanded="false"/);
+    // Reading keeps every saved PDF a click away in a strip that starts with covers alone.
+    expect(page).toMatch(/<nav class="recents-strip" id="recents-strip" aria-label="Recent PDFs">/);
+    expect(page).toMatch(/id="recents-strip-toggle"[^>]*aria-controls="recents-strip"[^>]*aria-expanded="false"/);
+    expect(page).toContain('id="recents-strip-list"');
+    expect(page).toMatch(/id="recents-strip-open"[^>]*aria-label="Open a PDF"/);
     expect(page).not.toContain('class="keyboard-hint"');
     expect(page).not.toContain("j/k scroll");
     expect(page).not.toContain('id="document-meta"');
@@ -366,6 +371,70 @@ describe("web server", () => {
     expect(wrongMethod.headers.get("allow")).toBe("PUT");
     expect(await (await fetch(new URL("/api/sessions", server.url))).json())
       .toEqual({ sessions: [{ ...created, lastPage: 9 }] });
+  });
+
+  test("stores and serves a session's first-page cover", async () => {
+    server = createAppServer({ port: 0, development: false, sessionRoot: await sessionRoot() });
+    const pdf = new TextEncoder().encode("%PDF-1.7\ncover fixture\n%%EOF\n");
+    const created = (await (await fetch(new URL("/api/sessions", server.url), {
+      method: "POST",
+      headers: { "X-Ultra-Learner-Filename": "notes.pdf" },
+      body: pdf,
+    })).json()).session as { id: string };
+    const coverUrl = new URL(`/api/sessions/${created.id}/cover`, server.url);
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7, 7, 7]);
+    const put = (body: BodyInit, url = coverUrl): Promise<Response> =>
+      fetch(url, { method: "PUT", headers: { "Content-Type": "image/png" }, body });
+
+    expect((await fetch(coverUrl)).status).toBe(404);
+    expect((await put(png)).status).toBe(204);
+    expect(await (await fetch(new URL("/api/sessions", server.url))).json())
+      .toEqual({ sessions: [{ ...created, hasCover: true }] });
+
+    const served = await fetch(coverUrl);
+    expect(served.status).toBe(200);
+    expect(served.headers.get("content-type")).toBe("image/png");
+    expect(served.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(new Uint8Array(await served.arrayBuffer())).toEqual(png);
+
+    const notPng = await put("<svg onload=alert(1)>");
+    expect(notPng.status).toBe(400);
+    expect(await notPng.json()).toEqual({ error: { message: "The cover image must be a PNG." } });
+    const tooLarge = await put(new Uint8Array(256 * 1024 + 1));
+    expect(tooLarge.status).toBe(413);
+    expect(await tooLarge.json()).toEqual({ error: { message: "The cover image is too large." } });
+    expect((await put(png, new URL("/api/sessions/missing/cover", server.url))).status).toBe(404);
+    expect((await put(png, new URL("/api/sessions/%2E%2E%2Fsecret/cover", server.url))).status).toBe(404);
+    expect((await fetch(new URL("/api/sessions/%E0%A4%A/cover", server.url))).status).toBe(404);
+
+    const wrongMethod = await fetch(coverUrl, { method: "POST", body: png });
+    expect(wrongMethod.status).toBe(405);
+    expect(wrongMethod.headers.get("allow")).toBe("GET, HEAD, PUT");
+    expect(new Uint8Array(await (await fetch(coverUrl)).arrayBuffer())).toEqual(png);
+
+    expect((await fetch(new URL(`/api/sessions/${created.id}`, server.url), { method: "DELETE" })).status).toBe(204);
+    expect((await fetch(coverUrl)).status).toBe(404);
+  });
+
+  test("serves part of a stored document when asked for a byte range", async () => {
+    server = createAppServer({ port: 0, development: false, sessionRoot: await sessionRoot() });
+    const pdf = new TextEncoder().encode(`%PDF-1.7\n${"range fixture ".repeat(64)}\n%%EOF\n`);
+    const created = (await (await fetch(new URL("/api/sessions", server.url), {
+      method: "POST",
+      headers: { "X-Ultra-Learner-Filename": "notes.pdf" },
+      body: pdf,
+    })).json()).session as { id: string };
+    const documentUrl = new URL(`/api/sessions/${created.id}/document`, server.url);
+
+    // PDF.js reads a cover's first page in parts only when the whole-file reply says it may.
+    const whole = await fetch(documentUrl);
+    expect(whole.headers.get("accept-ranges")).toBe("bytes");
+    expect(new Uint8Array(await whole.arrayBuffer())).toEqual(pdf);
+
+    const part = await fetch(documentUrl, { headers: { Range: "bytes=100-199" } });
+    expect(part.status).toBe(206);
+    expect(part.headers.get("content-range")).toBe(`bytes 100-199/${pdf.byteLength}`);
+    expect(new Uint8Array(await part.arrayBuffer())).toEqual(pdf.subarray(100, 200));
   });
 
   test("answers a large upload that is not a PDF with its reason", async () => {

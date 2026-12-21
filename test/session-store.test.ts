@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -7,6 +7,8 @@ import { SessionNotFoundError, SessionStore, SessionTooLargeError } from "../src
 
 const createdRoots: string[] = [];
 const pdf = new TextEncoder().encode("%PDF-1.7\nlocal session fixture\n%%EOF\n");
+const pngSignature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const cover = new Uint8Array([...pngSignature, 1, 2, 3]);
 
 afterEach(async () => {
   await Promise.all(createdRoots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
@@ -136,6 +138,52 @@ describe("local PDF session store", () => {
       .toEqual(["document.pdf", "metadata.json", "progress.json"]);
     // Opening the same file again finds the session together with its position.
     expect(await store.createSession("notes.pdf", pdf)).toEqual({ session: { ...session, lastPage: 3 }, reused: true });
+  });
+
+  test("keeps a first-page cover beside the session and reports it in history", async () => {
+    const root = await temporaryRoot();
+    const store = new SessionStore({ root, createId: () => "covered" });
+    const { session } = await store.createSession("notes.pdf", pdf);
+    const directory = join(root, "sessions", "covered");
+    const metadata = await readFile(join(directory, "metadata.json"), "utf8");
+    expect(session.hasCover).toBeUndefined();
+    await expect(store.getSessionCover("covered")).rejects.toBeInstanceOf(SessionNotFoundError);
+
+    await store.saveCover("covered", cover);
+    expect(await store.listSessions()).toEqual([{ ...session, hasCover: true }]);
+    expect(await readFile(await store.getSessionCover("covered"))).toEqual(Buffer.from(cover));
+
+    // Drawing the cover again replaces it.
+    const redrawn = new Uint8Array([...pngSignature, 9, 9]);
+    await store.saveCover("covered", redrawn);
+    expect(await readFile(await store.getSessionCover("covered"))).toEqual(Buffer.from(redrawn));
+    expect(await readFile(join(directory, "metadata.json"), "utf8")).toBe(metadata);
+    expect((await readdir(directory)).sort()).toEqual(["cover.png", "document.pdf", "metadata.json"]);
+
+    await store.deleteSession("covered");
+    await expect(store.getSessionCover("covered")).rejects.toBeInstanceOf(SessionNotFoundError);
+    await expect(store.saveCover("covered", cover)).rejects.toBeInstanceOf(SessionNotFoundError);
+  });
+
+  test("accepts only a small PNG as a cover, and only a stored one is served", async () => {
+    const root = await temporaryRoot();
+    const store = new SessionStore({ root, createId: () => "covered" });
+    const { session } = await store.createSession("notes.pdf", pdf);
+
+    await expect(store.saveCover("covered", new TextEncoder().encode("<svg onload=alert(1)>")))
+      .rejects.toThrow("must be a PNG");
+    await expect(store.saveCover("covered", new Uint8Array([...pngSignature, ...new Uint8Array(256 * 1024)])))
+      .rejects.toThrow("too large");
+    await expect(store.saveCover("../covered", cover)).rejects.toBeInstanceOf(SessionNotFoundError);
+    await expect(store.saveCover("missing", cover)).rejects.toBeInstanceOf(SessionNotFoundError);
+    expect(await readdir(join(root, "sessions", "covered"))).not.toContain("cover.png");
+
+    // A link planted where the cover belongs is not followed.
+    const elsewhere = join(root, "elsewhere.png");
+    await writeFile(elsewhere, cover);
+    await symlink(elsewhere, join(root, "sessions", "covered", "cover.png"));
+    await expect(store.getSessionCover("covered")).rejects.toBeInstanceOf(SessionNotFoundError);
+    expect(await store.listSessions()).toEqual([session]);
   });
 
   test("applies position updates in the order a reader made them", async () => {
@@ -269,12 +317,14 @@ describe("local PDF session store", () => {
       await mkdir(join(sessions, directory));
       await writeFile(join(sessions, directory, file), contents);
     }
-    // A position write that was cut off between writing its draft and renaming it.
+    // Position and cover writes that were cut off between writing their drafts and renaming them.
     await writeFile(join(sessions, "valid-session", "progress.json.cut-off.tmp"), '{"version":1,"page":4}\n');
+    await writeFile(join(sessions, "valid-session", "cover.png.cut-off.tmp"), cover);
 
     // A reader started moments later has to assume those writes are still running.
     expect(await new SessionStore({ root }).listSessions()).toEqual([valid]);
     expect(await readdir(join(sessions, "valid-session"))).toContain("progress.json.cut-off.tmp");
+    expect(await readdir(join(sessions, "valid-session"))).toContain("cover.png.cut-off.tmp");
     expect((await readdir(sessions)).sort()).toEqual([
       ".incoming-abandoned",
       "corrupt-session",

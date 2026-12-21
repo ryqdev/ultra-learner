@@ -726,9 +726,10 @@ main {
 
 /* Reading mode */
 
+/* The first column is the Recents strip's, as wide as the strip makes itself. */
 .app-shell.is-reading {
   height: 100vh;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
 }
@@ -739,8 +740,242 @@ main {
 }
 
 .app-shell.is-reading main {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+/* Recents strip */
+
+.recents-strip {
+  display: none;
+}
+
+/*
+ * Collapsed, the strip holds a toggle and one cover per PDF; expanded, each
+ * cover is followed by the PDF's name and details. Rows keep their layout in
+ * both states and the strip clips them, so its width can animate.
+ */
+.app-shell.is-reading .recents-strip {
+  display: flex;
   grid-column: 1;
   grid-row: 1;
+  width: 57px;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border-right: 1px solid var(--hairline);
+  background: var(--sidebar);
+  transition: width 220ms var(--ease);
+}
+
+.app-shell.is-reading .recents-strip.is-expanded {
+  width: 248px;
+}
+
+.recents-strip-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  height: var(--toolbar-height);
+  padding: 0 13px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.recents-strip-toggle-chevron {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 220ms var(--ease);
+}
+
+.recents-strip.is-expanded .recents-strip-toggle-chevron {
+  transform: scaleX(-1);
+}
+
+.recents-strip-title {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.recents-strip-title,
+.recents-tab-copy {
+  opacity: 0;
+  transition: opacity 160ms var(--ease);
+}
+
+.recents-strip.is-expanded .recents-strip-title,
+.recents-strip.is-expanded .recents-tab-copy {
+  opacity: 1;
+}
+
+/* A scrollbar would not fit beside the collapsed covers; the list still scrolls. */
+.recents-strip-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  padding: 8px 6px 16px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.recents-strip.is-expanded .recents-strip-body {
+  scrollbar-color: var(--scrollbar) transparent;
+  scrollbar-width: thin;
+}
+
+.recents-strip-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.recents-tab {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 8px;
+  overflow: hidden;
+  color: var(--ink);
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 140ms var(--ease), box-shadow 140ms var(--ease), opacity 140ms var(--ease);
+}
+
+.recents-tab:hover:not(:disabled) {
+  background: var(--fill);
+}
+
+.recents-tab[aria-current="page"],
+.recents-tab[aria-current="page"]:hover:not(:disabled) {
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--hairline), var(--shadow-xs);
+  cursor: default;
+}
+
+.recents-strip-list.is-busy .recents-tab {
+  cursor: wait;
+  opacity: 0.55;
+}
+
+.recents-strip-list.is-busy .recents-tab.is-opening {
+  opacity: 1;
+}
+
+/* The initial shows until the cover has loaded, and stays if there is none. */
+.recents-tab-cover {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 36px;
+  overflow: hidden;
+  color: var(--muted);
+  border-radius: 3px;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--hairline-strong), var(--shadow-xs);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  transition: box-shadow 140ms var(--ease);
+}
+
+.recents-tab[aria-current="page"] .recents-tab-cover {
+  box-shadow: 0 0 0 1.5px var(--accent), var(--shadow-xs);
+}
+
+.recents-tab-cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  opacity: 0;
+  transition: opacity 160ms var(--ease);
+}
+
+.recents-tab-cover img.is-loaded {
+  opacity: 1;
+}
+
+.recents-tab.is-opening .recents-tab-cover::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 50%;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border: 2px solid var(--hairline-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  background: var(--surface);
+  animation: spin 760ms linear infinite;
+}
+
+.recents-tab-copy {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.recents-tab-copy strong,
+.recents-tab-copy span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recents-tab-copy strong {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+}
+
+.recents-tab-copy span {
+  color: var(--faint);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.recents-tab-new {
+  color: var(--ink-soft);
+}
+
+.recents-tab-new .recents-tab-cover {
+  color: inherit;
+  background: var(--fill);
+  box-shadow: none;
+}
+
+.recents-tab-new:hover .recents-tab-cover {
+  color: var(--ink);
+  background: var(--fill-strong);
+}
+
+.recents-tab-new svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
 }
 
 .reader-view {
@@ -1473,6 +1708,11 @@ body.is-dark .toast {
 }
 
 @media (max-width: 760px) {
+  /* A phone keeps its width for the page; the Library control still reaches every PDF. */
+  .app-shell.is-reading .recents-strip {
+    display: none;
+  }
+
   .welcome-view {
     display: block;
     width: min(100% - 40px, 560px);
