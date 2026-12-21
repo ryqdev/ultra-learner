@@ -61,6 +61,7 @@ limits, a systemd unit, backups, and what changes for a self-hosted reader.
 
 - Drag-and-drop and file-picker entry points for PDFs up to 100 MB.
 - A workspace sidebar with a local reading history: each uploaded PDF becomes a session in `~/.ultra-learner/sessions` and can be reopened or explicitly deleted from the persistent Recents list. Opening a PDF that is already stored under the same name reuses its session instead of saving another copy, and a reopened session returns to the page where it was left.
+- A Recents strip beside the reader keeps every saved PDF one click away, each shown by a cover drawn from its first page. Expand it to see names and details beside the covers; the reader remembers the choice. Its Open a PDF control picks another file without leaving the reader.
 - Browser-owned PDF parsing and rendering; the Bun server only receives uploaded bytes to persist them on the same device, streaming them to disk and making a session visible only once it is complete.
 - On-demand page thumbnails, direct page entry with a visible page count, and continuous vertical scrolling. Pages are rendered around the reading position and released when they move away. The application binds no Vim keys, so browser extensions such as Vimium can own PDF scrolling and use their link hints for the controls.
 - Native text selection and copying for PDFs that contain a text layer; scanned/image-only pages continue to render through the canvas.

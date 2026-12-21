@@ -72,6 +72,22 @@
         </div>
       </header>
 
+      <nav class="recents-strip" id="recents-strip" aria-label="Recent PDFs">
+        <div class="recents-strip-header">
+          <button class="tool-button recents-strip-toggle" id="recents-strip-toggle" type="button" aria-label="Recents" aria-controls="recents-strip" aria-expanded="false" title="Expand Recents">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path class="recents-strip-toggle-chevron" d="m3.75 7.25 2.75 2.75-2.75 2.75"/><path d="M9.5 5.5h7m-7 4.5h7m-7 4.5h7"/></svg>
+          </button>
+          <span class="recents-strip-title" aria-hidden="true">Recents</span>
+        </div>
+        <div class="recents-strip-body">
+          <div class="recents-strip-list" id="recents-strip-list"></div>
+          <button class="recents-tab recents-tab-new" id="recents-strip-open" type="button" aria-label="Open a PDF" title="Open a PDF">
+            <span class="recents-tab-cover" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M10 5v10M5 10h10"/></svg></span>
+            <span class="recents-tab-copy"><strong>Open a PDF</strong></span>
+          </button>
+        </div>
+      </nav>
+
       <main>
         <section class="welcome-view" id="welcome-view" aria-labelledby="welcome-title">
           <div class="welcome-copy">

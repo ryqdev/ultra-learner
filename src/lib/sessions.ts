@@ -10,6 +10,8 @@ export interface SessionSummary {
   createdAt: string;
   /** The page the learner last had open; absent until one has been recorded. */
   lastPage?: number;
+  /** True once an image of the first page is stored for the session; absent until then. */
+  hasCover?: boolean;
 }
 
 /**
@@ -102,13 +104,17 @@ export function isSessionSummary(value: unknown): value is SessionSummary {
 }
 
 /**
- * Read an untrusted summary. The stored position is optional detail, so an
- * unusable one is dropped instead of discarding the session it belongs to.
+ * Read an untrusted summary. The stored position and cover are optional detail,
+ * so an unusable one is dropped instead of discarding the session it belongs to.
  */
 export function parseSessionSummary(value: unknown): SessionSummary | null {
   if (!isSessionSummary(value)) return null;
-  const { lastPage } = value as { lastPage?: unknown };
-  return { ...toSessionSummary(value), ...(isReadingPage(lastPage) ? { lastPage } : {}) };
+  const { lastPage, hasCover } = value as { lastPage?: unknown; hasCover?: unknown };
+  return {
+    ...toSessionSummary(value),
+    ...(isReadingPage(lastPage) ? { lastPage } : {}),
+    ...(hasCover === true ? { hasCover } : {}),
+  };
 }
 
 export function toSessionSummary(metadata: SessionSummary): SessionSummary {

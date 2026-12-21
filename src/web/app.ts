@@ -1,5 +1,8 @@
 import { requiredElement } from "./dom.ts";
+import { PdfCoverPainter } from "./pdf-cover.ts";
 import { PdfReaderController } from "./pdf-reader.ts";
+import { RecentsStrip } from "./recents-strip.ts";
+import { SessionCoverQueue } from "./session-covers.ts";
 import { configureSessionDeleteDialog } from "./session-delete-dialog.ts";
 import {
   deleteSession,
@@ -191,11 +194,39 @@ function historyItem(session: SessionSummary): HTMLElement {
   return item;
 }
 
+const recentsStrip = new RecentsStrip(
+  {
+    strip: requiredElement("recents-strip"),
+    toggle: requiredElement<HTMLButtonElement>("recents-strip-toggle"),
+    list: requiredElement("recents-strip-list"),
+    openFile: requiredElement<HTMLButtonElement>("recents-strip-open"),
+  },
+  {
+    onOpenSession: (session) => void openSession(session),
+    onOpenFile: chooseFile,
+    onResized: refreshReaderLayout,
+  },
+);
+
+const sessionCovers = new SessionCoverQueue(new PdfCoverPainter(), (sessionId) => {
+  const session = sessions.find((candidate) => candidate.id === sessionId);
+  if (!session) return;
+  session.hasCover = true;
+  renderHistory();
+});
+
 function renderHistory(): void {
   historyList.replaceChildren(...sessions.map(historyItem));
   historyStatus.classList.remove("is-error");
   historyStatus.textContent = sessions.length === 0 ? "PDFs you open will appear here." : "";
   historyStatus.hidden = sessions.length > 0;
+  recentsStrip.render({
+    sessions,
+    activeSessionId,
+    openingSessionId,
+    busy: openingSessionId !== null || deletingSessionId !== null,
+  });
+  sessionCovers.request(sessions);
 }
 
 async function refreshHistory(): Promise<void> {

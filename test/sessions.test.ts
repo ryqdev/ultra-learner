@@ -51,6 +51,10 @@ describe("session metadata helpers", () => {
       expect(parseSessionSummary({ ...summary, lastPage })).toEqual(summary);
     }
     expect(parseSessionSummary({ ...summary, id: "../escape", lastPage: 3 })).toBeNull();
+    expect(parseSessionSummary({ ...summary, hasCover: true })).toEqual({ ...summary, hasCover: true });
+    for (const hasCover of [false, "true", 1, null]) {
+      expect(parseSessionSummary({ ...summary, hasCover })).toEqual(summary);
+    }
     expect(parseSessionSummary(null)).toBeNull();
 
     expect(parseSessionProgress({ page: 7, zoom: 2 })).toEqual({ page: 7 });

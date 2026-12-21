@@ -1,7 +1,6 @@
 import {
   AnnotationLayer,
   AnnotationMode,
-  GlobalWorkerOptions,
   getDocument,
   type OnProgressParameters,
   type PDFDocumentProxy,
@@ -25,10 +24,9 @@ import {
   trailingPageSpace,
   zoomLabel,
 } from "../lib/reader.ts";
+import { PDF_ASSET_OPTIONS } from "./pdf-assets.ts";
 import { ReaderPdfDownloadManager } from "./pdf-download-manager.ts";
 import { ReaderPdfLinkService } from "./pdf-link-service.ts";
-
-GlobalWorkerOptions.workerSrc = "/assets/pdf.worker.mjs";
 
 // The width of a thumbnail in the rail, in CSS pixels.
 const THUMBNAIL_WIDTH = 132;
@@ -220,15 +218,7 @@ export class PdfReaderController {
     const loadVersion = ++this.loadVersion;
 
     try {
-      const loadingTask = getDocument({
-        data,
-        cMapPacked: true,
-        cMapUrl: "/assets/cmaps/",
-        iccUrl: "/assets/iccs/",
-        useWorkerFetch: true,
-        standardFontDataUrl: "/assets/standard_fonts/",
-        wasmUrl: "/assets/wasm/",
-      });
+      const loadingTask = getDocument({ data, ...PDF_ASSET_OPTIONS });
       this.state.loadingTask = loadingTask;
       loadingTask.onProgress = ({ loaded, total }: OnProgressParameters) => {
         if (loadVersion !== this.loadVersion) return;
