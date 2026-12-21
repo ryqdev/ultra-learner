@@ -302,6 +302,47 @@ body.is-dark .theme-icon-sun {
   transform: translateX(2px);
 }
 
+/* Covers */
+
+/* A saved PDF's first page, in the Library's Recents and the reader's strip.
+   The initial shows until the cover has loaded, and stays if there is none. */
+.session-cover {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 36px;
+  overflow: hidden;
+  color: var(--muted);
+  border-radius: 3px;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--hairline-strong), var(--shadow-xs);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  transition: box-shadow 140ms var(--ease);
+}
+
+[aria-current="page"] > .session-cover {
+  box-shadow: 0 0 0 1.5px var(--accent), var(--shadow-xs);
+}
+
+.session-cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  opacity: 0;
+  transition: opacity 160ms var(--ease);
+}
+
+.session-cover img.is-loaded {
+  opacity: 1;
+}
+
 /* Application shell */
 
 .app-shell {
@@ -488,11 +529,12 @@ main {
 
 .history-item-open {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
+  gap: 10px;
   min-width: 0;
   min-height: 48px;
-  padding: 7px 4px 7px 10px;
+  padding: 6px 4px 6px 10px;
   color: inherit;
   border: 0;
   border-radius: var(--radius);
@@ -873,45 +915,7 @@ main {
   opacity: 1;
 }
 
-/* The initial shows until the cover has loaded, and stays if there is none. */
-.recents-tab-cover {
-  position: relative;
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  width: 28px;
-  height: 36px;
-  overflow: hidden;
-  color: var(--muted);
-  border-radius: 3px;
-  background: var(--surface);
-  box-shadow: 0 0 0 1px var(--hairline-strong), var(--shadow-xs);
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 1;
-  transition: box-shadow 140ms var(--ease);
-}
-
-.recents-tab[aria-current="page"] .recents-tab-cover {
-  box-shadow: 0 0 0 1.5px var(--accent), var(--shadow-xs);
-}
-
-.recents-tab-cover img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: top center;
-  opacity: 0;
-  transition: opacity 160ms var(--ease);
-}
-
-.recents-tab-cover img.is-loaded {
-  opacity: 1;
-}
-
-.recents-tab.is-opening .recents-tab-cover::after {
+.recents-tab.is-opening .session-cover::after {
   content: "";
   position: absolute;
   z-index: 1;
@@ -958,13 +962,13 @@ main {
   color: var(--ink-soft);
 }
 
-.recents-tab-new .recents-tab-cover {
+.recents-tab-new .session-cover {
   color: inherit;
   background: var(--fill);
   box-shadow: none;
 }
 
-.recents-tab-new:hover .recents-tab-cover {
+.recents-tab-new:hover .session-cover {
   color: var(--ink);
   background: var(--fill-strong);
 }
