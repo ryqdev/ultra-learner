@@ -2,6 +2,7 @@ import { requiredElement } from "./dom.ts";
 import { PdfCoverPainter } from "./pdf-cover.ts";
 import { PdfReaderController } from "./pdf-reader.ts";
 import { RecentsStrip } from "./recents-strip.ts";
+import { SessionCoverElements } from "./session-cover-elements.ts";
 import { SessionCoverQueue } from "./session-covers.ts";
 import { configureSessionDeleteDialog } from "./session-delete-dialog.ts";
 import {
@@ -41,6 +42,7 @@ const sessionDeleteFilename = requiredElement("session-delete-filename");
 const sessionDeleteCancel = requiredElement<HTMLButtonElement>("session-delete-cancel");
 const sessionDeleteConfirm = requiredElement<HTMLButtonElement>("session-delete-confirm");
 const themeColor = document.querySelector('meta[name="theme-color"]');
+const historyCovers = new SessionCoverElements();
 
 let toastTimer: number | undefined;
 let progressTimer: number | undefined;
@@ -179,7 +181,7 @@ function historyItem(session: SessionSummary): HTMLElement {
       ? "Deleting local session…"
       : sessionMeta(session);
   copy.append(filename, metadata);
-  openButton.append(copy);
+  openButton.append(historyCovers.cover(session), copy);
 
   const deleteButton = document.createElement("button");
   deleteButton.type = "button";
@@ -216,6 +218,7 @@ const sessionCovers = new SessionCoverQueue(new PdfCoverPainter(), (sessionId) =
 });
 
 function renderHistory(): void {
+  historyCovers.retain(sessions);
   historyList.replaceChildren(...sessions.map(historyItem));
   historyStatus.classList.remove("is-error");
   historyStatus.textContent = sessions.length === 0 ? "PDFs you open will appear here." : "";

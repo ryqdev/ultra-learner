@@ -1,7 +1,7 @@
-import { coverInitial } from "../lib/covers.ts";
 import { RECENTS_STRIP_STORAGE_KEY, recentsStripStartsExpanded } from "../lib/layout.ts";
 import type { SessionSummary } from "../lib/sessions.ts";
-import { sessionCoverUrl, sessionMeta } from "./session-history.ts";
+import { SessionCoverElements } from "./session-cover-elements.ts";
+import { sessionMeta } from "./session-history.ts";
 
 export interface RecentsStripElements {
   strip: HTMLElement;
@@ -48,8 +48,7 @@ function storeExpansion(expanded: boolean): void {
  */
 export class RecentsStrip {
   private sessions: readonly SessionSummary[] = [];
-  // Rows are rebuilt on every change, but each cover image is kept, so one already shown never blinks.
-  private readonly covers = new Map<string, HTMLImageElement>();
+  private readonly covers = new SessionCoverElements();
 
   public constructor(
     private readonly elements: RecentsStripElements,
@@ -76,9 +75,7 @@ export class RecentsStrip {
 
   public render(state: RecentsStripState): void {
     this.sessions = state.sessions;
-    for (const id of this.covers.keys()) {
-      if (!state.sessions.some((session) => session.id === id)) this.covers.delete(id);
-    }
+    this.covers.retain(state.sessions);
     this.elements.list.classList.toggle("is-busy", state.busy);
     this.elements.list.replaceChildren(...state.sessions.map((session) => this.tab(session, state)));
   }
@@ -103,13 +100,6 @@ export class RecentsStrip {
     if (session.id === state.activeSessionId) button.setAttribute("aria-current", "page");
     button.classList.toggle("is-opening", opening);
 
-    const cover = document.createElement("span");
-    cover.className = "recents-tab-cover";
-    cover.setAttribute("aria-hidden", "true");
-    cover.textContent = coverInitial(session.filename);
-    const image = this.coverImage(session);
-    if (image) cover.append(image);
-
     const copy = document.createElement("span");
     copy.className = "recents-tab-copy";
     const name = document.createElement("strong");
@@ -118,26 +108,7 @@ export class RecentsStrip {
     meta.textContent = details;
     copy.append(name, meta);
 
-    button.append(cover, copy);
+    button.append(this.covers.cover(session), copy);
     return button;
-  }
-
-  private coverImage(session: SessionSummary): HTMLImageElement | null {
-    if (!session.hasCover) return null;
-    const stored = this.covers.get(session.id);
-    if (stored) return stored;
-
-    const image = document.createElement("img");
-    image.alt = "";
-    image.decoding = "async";
-    image.draggable = false;
-    image.addEventListener("load", () => image.classList.add("is-loaded"), { once: true });
-    // A cover that cannot be shown leaves the initial beneath it in view.
-    image.addEventListener("error", () => {
-      image.hidden = true;
-    }, { once: true });
-    image.src = sessionCoverUrl(session);
-    this.covers.set(session.id, image);
-    return image;
   }
 }
