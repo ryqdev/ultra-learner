@@ -1198,6 +1198,18 @@ main {
   background: #fff;
 }
 
+/* The emptied remains of a released page that still holds the last clicked node. */
+.page-surface.is-released {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  /* Clipped rather than hidden: a hidden box could itself become the scroll target. */
+  overflow: clip;
+  background: none;
+  pointer-events: none;
+}
+
 .pdf-canvas {
   position: relative;
   z-index: 0;

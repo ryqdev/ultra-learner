@@ -10,6 +10,7 @@ import {
 } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { TextLayerBuilder } from "pdfjs-dist/legacy/web/pdf_viewer.mjs";
 
+import { activationPath, keepOnlyActivationPath } from "../lib/activation.ts";
 import { documentTitle, pdfFileValidationError, pdfOpenErrorMessage } from "../lib/files.ts";
 import { pagesRailStartsOpen } from "../lib/layout.ts";
 import {
@@ -147,6 +148,8 @@ export class PdfReaderController {
 
   private resizeTimer: number | undefined;
   private scrollFrame: number | null = null;
+  private activationTarget: Element | null = null;
+  private releasedShell: HTMLElement | null = null;
   private openFileVersion = 0;
   private loadVersion = 0;
   private loadingInitialPage = false;
@@ -447,6 +450,7 @@ export class PdfReaderController {
       const target = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-page]") : null;
       if (target) void this.goToPage(Number(target.dataset.page));
     });
+    document.addEventListener("click", (event) => this.noteActivation(event.target), true);
     elements.readerScroller.addEventListener("scroll", () => {
       if (this.scrollFrame !== null) return;
       this.scrollFrame = window.requestAnimationFrame(() => {
@@ -655,6 +659,10 @@ export class PdfReaderController {
   }
 
   private unrenderPage(view: PageView): void {
+    // Read before the layers are torn down: PDF.js empties a cancelled text layer.
+    const keptPath = view.surface && this.activationTarget
+      ? activationPath<Element>(view.surface, this.activationTarget)
+      : null;
     this.cancelPageRender(view);
     view.renderToken += 1;
     view.renderTask?.cancel();
@@ -662,7 +670,7 @@ export class PdfReaderController {
     view.pendingAnnotationLayer?.destroy();
     view.textLayer?.cancel();
     view.annotationLayer?.destroy();
-    view.surface?.remove();
+    if (view.surface) this.releaseSurface(view.surface, keptPath);
     view.surface = null;
     view.textLayer = null;
     view.annotationLayer = null;
@@ -673,6 +681,35 @@ export class PdfReaderController {
     view.placeholder.hidden = false;
     view.placeholder.textContent = `Page ${view.number}`;
     view.frame.classList.remove("is-rendering", "is-error");
+  }
+
+  /**
+   * Take a page's rendered content out of the document. A scrolling extension
+   * such as Vimium scrolls the nearest scrollable ancestor of the last clicked
+   * node and never looks for another target once that node is detached, so the
+   * clicked node stays in its page frame as an empty, inert shell.
+   */
+  private releaseSurface(surface: HTMLElement, keptPath: readonly Element[] | null): void {
+    if (!keptPath) {
+      surface.remove();
+      return;
+    }
+    keepOnlyActivationPath(keptPath);
+    surface.classList.add("is-released");
+    // The frame may be laid out at another size before the shell is dropped.
+    surface.style.width = "";
+    surface.style.height = "";
+    if (this.releasedShell !== surface) this.releasedShell?.remove();
+    this.releasedShell = surface;
+  }
+
+  /** Follow the learner's latest click; a shell kept for an earlier one is no longer needed. */
+  private noteActivation(target: EventTarget | null): void {
+    this.activationTarget = target instanceof Element ? target : null;
+    if (this.releasedShell && !(target instanceof Node && this.releasedShell.contains(target))) {
+      this.releasedShell.remove();
+      this.releasedShell = null;
+    }
   }
 
   private async renderPage(
