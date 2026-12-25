@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.5.0](https://github.com/ryqdev/ultra-learner/compare/v0.4.0...v0.5.0) (2026-12-25)
+
+
+### Features
+
+* show first-page covers in the Library's Recents list ([d76ade4](https://github.com/ryqdev/ultra-learner/commit/d76ade4e8ea209bf4aaf7e2efac469ea3e62401e))
+* show first-page covers in the Library's Recents list ([b8f7c34](https://github.com/ryqdev/ultra-learner/commit/b8f7c342b3c167713b8996aa232960008d41fcf2))
+* show saved PDFs as first-page covers in a reader Recents strip ([1c9704e](https://github.com/ryqdev/ultra-learner/commit/1c9704ea73e51fa9e528963751129799d44da9dd))
+* show saved PDFs as first-page covers in a reader Recents strip ([c5db4bb](https://github.com/ryqdev/ultra-learner/commit/c5db4bbad6d7f970b68ec8f25286323f98763f5b))
+
+
+### Bug Fixes
+
+* keep extension scrolling alive after the clicked page is released ([ebe0a48](https://github.com/ryqdev/ultra-learner/commit/ebe0a484fb204c309eaa16ab35c7b3e9c6eee870))
+* keep Vimium scrolling alive after gg/G releases the clicked page ([6b8213b](https://github.com/ryqdev/ultra-learner/commit/6b8213bfd7701018cbaae556bcf39535dba6d63b))
+
 ## [0.4.0](https://github.com/ryqdev/ultra-learner/compare/v0.3.0...v0.4.0) (2026-12-17)
 
 
